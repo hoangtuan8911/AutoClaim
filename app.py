@@ -35,10 +35,6 @@ def upsert_task(t):
     get_ref().child(str(t["id"])).set(t)
 
 
-def delete_task_fb(task_id):
-    get_ref().child(str(task_id)).delete()
-
-
 def refresh():
     st.session_state.tasks = load_tasks()
 
@@ -231,7 +227,11 @@ def confirm_delete_dialog(task_id):
         st.write(f"Xoá task: **{(pic + ': ') if pic else ''}{preview}** ?")
     c1, c2 = st.columns(2)
     if c1.button("Xoá", type="primary"):
-        delete_task_fb(task_id)
+        # Soft delete (đổi status thay vì xoá hẳn key) - để khớp với app desktop, tránh
+        # task bị "sống lại" nếu app desktop đang offline lúc bị xoá bên này.
+        if t:
+            t["status"] = "deleted"
+            upsert_task(t)
         refresh()
         clear_dialog_flags()
         st.rerun()
