@@ -219,14 +219,14 @@ button.chip {
   padding: 10px;
 }
 .result-box h3 { margin: 0 0 8px; font-size: 15px; }
-.result-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.result-grid {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) max-content;
+  gap: 8px 2.5rem;
   align-items: center;
-  margin-top: 6px;
+  justify-content: start;
 }
-.result-row span { min-width: 16rem; }
+.result-name { overflow-wrap: anywhere; }
 tr.overdue td { background: #f5b7b1; }
 .track-hot { color: #c0392b; }
 #track-tab table { margin-top: 4px; }
