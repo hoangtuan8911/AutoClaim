@@ -113,7 +113,7 @@ function accountCode(sheetData, rowNumber) {
 
 function rowTotal(sheetData, rowNumber) {
   let total = 0;
-  for (let column = 3; column <= 9; column += 1) total += numericCellValue(findCell(sheetData, rowNumber, column));
+  for (let column = 4; column <= 9; column += 1) total += numericCellValue(findCell(sheetData, rowNumber, column));
   return total;
 }
 
