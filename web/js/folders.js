@@ -60,6 +60,18 @@ export async function pickFiles(id, description, accept, multiple = false) {
   }
 }
 
+// A web page cannot start Windows Explorer; the open-file dialog can start in a given folder.
+export async function browseFolder(rootHandle, parts) {
+  const dir = await getNestedDirectory(rootHandle, parts || [], false);
+  try {
+    const [handle] = await window.showOpenFilePicker({ startIn: dir });
+    return await handle.getFile();
+  } catch (error) {
+    if (error?.name === "AbortError") return null;
+    throw error;
+  }
+}
+
 export async function rememberFolder(kind, handle) {
   await idbSet(kind, handle);
 }

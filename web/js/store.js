@@ -7,6 +7,11 @@ function db() {
   return getDatabase(app);
 }
 
+// Opening the connection takes a second or so, so start it before the user signs in.
+export function warmDatabase() {
+  ref(db());
+}
+
 export async function readJson(path, fallback = null) {
   const snap = await get(ref(db(), path));
   if (!snap.exists()) return fallback;
@@ -27,24 +32,21 @@ export async function writeJson(path, data) {
 }
 
 export async function loadAccountData(uid) {
-  const [settings, claimHistory, otHistory] = await Promise.all([
+  let trackingError = "";
+  const [settings, claimHistory, otHistory, tracking] = await Promise.all([
     readJson("autoclaim/settings/" + uid, null),
     readJson("autoclaim/claim_history/" + uid, []),
     readJson("autoclaim/ot_history/" + uid, []),
+    readJson("autoclaim/tracking/" + uid, []).catch(() => {
+      trackingError = "Chưa đọc được khoản theo dõi. Cần mở quyền nhánh tracking trên Firebase.";
+      return [];
+    }),
   ]);
-  let tracking = [];
-  let trackingError = "";
-  try {
-    const loaded = await readJson("autoclaim/tracking/" + uid, []);
-    tracking = Array.isArray(loaded) ? loaded : [];
-  } catch {
-    trackingError = "Chưa đọc được khoản theo dõi. Cần mở quyền nhánh tracking trên Firebase.";
-  }
   return {
     settings,
     claimHistory: Array.isArray(claimHistory) ? claimHistory : [],
     otHistory: Array.isArray(otHistory) ? otHistory : [],
-    tracking,
+    tracking: Array.isArray(tracking) ? tracking : [],
     trackingError,
   };
 }
