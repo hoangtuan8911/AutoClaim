@@ -294,6 +294,17 @@ export function withSourceDates(items, dates) {
   return items.map((item) => (dates[item.path] ? { ...item, created: new Date(dates[item.path]) } : item));
 }
 
+export function serviceDateRecord(pdf, location, dateFormat) {
+  const date = extractPdfDataFromText(pdf.text, pdf.name, location, dateFormat).data?.date;
+  return parseClaimDate(date) ? { modified: pdf.created.getTime(), format: dateFormat, date } : null;
+}
+
+export function knownOldReport(item, record, cutoffDate, dateFormat) {
+  if (!record || record.modified !== item.created.getTime() || record.format !== dateFormat) return false;
+  const service = parseClaimDate(record.date);
+  return Boolean(service) && dayOnly(service) <= dayOnly(cutoffDate);
+}
+
 export function makeSkip(date, short, details, log) {
   const cleanDate = String(date || "").trim();
   const cleanShort = String(short || "").trim();

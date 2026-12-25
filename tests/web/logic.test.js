@@ -7,7 +7,7 @@ import {
   manualCostType, manualInvoiceText, manualRowEmpty, manualRowProblems, manualTypeIdFromAmounts, claimExcelName, claimPdfName,
   csaLinkPath, csaLinkBat, jobPathFromOutput, shouldCopyPdf, defaultSettings, backupFolderName, fieldsFromClaimTemplate,
   looksLikeClaimFolder, reportSavePath, csaSourcePath, isCsaDestPath, csaSavePath,
-  csaRelativePath, csaFilesToSync, withSourceDates, relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate, formatClaimDate as claimDateText,
+  csaRelativePath, csaFilesToSync, withSourceDates, serviceDateRecord, knownOldReport, relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate, formatClaimDate as claimDateText,
 } from "../../web/js/claim-logic.js";
 import {
   calculate, buildReason, clockIssue, TIME_CHOICES, endDateForCount, rememberOtExport, parseDate,
@@ -229,6 +229,18 @@ describe("other costs", () => {
     const copied = new Date(2026, 11, 25);
     const dated = withSourceDates([{ path: "old.pdf", created: copied }, { path: "other.pdf", created: copied }], { "old.pdf": files[0].lastModified });
     expect(dated.map((item) => item.created.getDate())).toEqual([10, 25]);
+  });
+
+  it("does not reread a report whose service date is already known to be old", () => {
+    const pdf = { name: "a.pdf", created: new Date(2026, 11, 25, 9), text: "METTLER TOLEDO\nCompany: A\nService Date: 04/11/2026\nState/Province: Dong Nai" };
+    const record = serviceDateRecord(pdf, "HCM", "dd/mm/yyyy");
+    expect(record.date).toBe("04/11/2026");
+    expect(knownOldReport(pdf, record, new Date(2026, 11, 1), "dd/mm/yyyy")).toBe(true);
+    expect(knownOldReport(pdf, record, new Date(2026, 10, 1), "dd/mm/yyyy")).toBe(false);
+    expect(knownOldReport({ ...pdf, created: new Date(2026, 11, 26) }, record, new Date(2026, 11, 1), "dd/mm/yyyy")).toBe(false);
+    expect(knownOldReport(pdf, record, new Date(2026, 11, 1), "mm/dd/yyyy")).toBe(false);
+    expect(knownOldReport(pdf, undefined, new Date(2026, 11, 1), "dd/mm/yyyy")).toBe(false);
+    expect(serviceDateRecord({ ...pdf, text: "" }, "HCM", "dd/mm/yyyy")).toBe(null);
   });
 
   it("falls back to the first of this month, or last month before day 5", () => {
