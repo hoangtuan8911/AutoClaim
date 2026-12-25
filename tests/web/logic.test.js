@@ -5,6 +5,7 @@ import {
   chooseSaveMode, rememberClaimExport, textFromPdfItems, sortClaimRows, previewGroups,
   rowsForExport, manualAmountTotal, previewRowsForTag,
   manualCostType, manualInvoiceText, manualRowEmpty, manualRowProblems, manualTypeIdFromAmounts, claimExcelName, claimPdfName,
+  csaLinkPath, csaLinkBat,
 } from "../../web/js/claim-logic.js";
 import {
   calculate, buildReason, clockIssue, TIME_CHOICES, endDateForCount, rememberOtExport, parseDate,
@@ -164,6 +165,15 @@ describe("other costs", () => {
     expect(manualRowEmpty({ date: "", description: "", typeId: "hotel", amount: null, noInvoice: false, invoice: "" })).toBe(true);
     expect(manualTypeIdFromAmounts({ 6: 850000 })).toBe("hotel");
     expect(manualTypeIdFromAmounts({ 5: 120000 })).toBe("entertain");
+  });
+
+  it("builds the CSA link next to the claim folder", () => {
+    expect(csaLinkPath("D:\\Documents\\Claim\\Job\\Claim_form")).toBe("D:\\Documents\\Claim\\Job\\CSA");
+    const bat = csaLinkBat(
+      "D:\\Documents\\Claim\\Job\\Claim_form",
+      "C:\\Users\\lai-10\\AppData\\Roaming\\Mettler Toledo\\DSM\\GeneratedDocuments\\ServiceAssignments",
+    );
+    expect(bat).toContain("mklink /J \"D:\\Documents\\Claim\\Job\\CSA\" \"C:\\Users\\lai-10\\AppData\\Roaming\\Mettler Toledo\\DSM\\GeneratedDocuments\\ServiceAssignments\"");
   });
 
   it("puts yyyyMMMdd at the end of claim file names", () => {
