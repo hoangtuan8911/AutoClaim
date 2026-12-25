@@ -44,9 +44,10 @@ function setCellText(cell, text, color = VALUE_COLOR) {
 }
 
 // The template table has no borders: Word only shows its gridlines on screen, and a PDF shows none.
-// The form is open on its outer left and right sides.
+// The form is open on its outer left, right and bottom sides.
 function drawCellBorders(rows) {
   const firstRow = rows.findIndex((row) => rowCells(row).some(cellText));
+  const lastRow = rows[rows.length - 1];
   for (const row of rows.slice(Math.max(0, firstRow))) {
     const cells = rowCells(row);
     for (const cell of cells) {
@@ -58,7 +59,8 @@ function drawCellBorders(rows) {
       for (const old of childrenByName(props, "tcBorders")) props.removeChild(old);
       const borders = wordElement(cell, "tcBorders");
       for (const side of ["top", "left", "bottom", "right"]) {
-        const outer = (side === "left" && cell === cells[0]) || (side === "right" && cell === cells[cells.length - 1]);
+        const outer = (side === "left" && cell === cells[0]) || (side === "right" && cell === cells[cells.length - 1])
+          || (side === "bottom" && row === lastRow);
         borders.appendChild(wordElement(cell, side, outer ? { val: "nil" } : { val: "single", sz: "4", space: "0", color: "000000" }));
       }
       const next = [...props.childNodes].find((node) => CELL_PROPS_AFTER_BORDERS.includes(localName(node)));
