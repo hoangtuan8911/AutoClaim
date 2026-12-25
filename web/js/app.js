@@ -758,11 +758,11 @@ function settingsFormHtml() {
       <div class="card stack">
         <strong>Template</strong>
         <div class="row">
-          <button type="button" class="btn-accent" id="set-claim-tpl">Chọn Template Claim</button>
+          <label class="file-btn btn-accent">Chọn Template Claim <input id="set-claim-tpl" type="file" accept=".xlsx" hidden></label>
           <span id="claim-tpl-status" class="note">${templateName(state.claimTemplate)}</span>
         </div>
         <div class="row">
-          <button type="button" class="btn-accent" id="set-ot-tpl">Chọn Template OT</button>
+          <label class="file-btn btn-accent">Chọn Template OT <input id="set-ot-tpl" type="file" accept=".docx" hidden></label>
           <span id="ot-tpl-status" class="note">${templateName(state.otTemplate)}</span>
         </div>
         <p class="note">Chọn xong app đọc file và điền các ô bên dưới. Cũng có thể điền tay.</p>
@@ -970,10 +970,11 @@ function openSettings() {
     const locked = employeeCodeForEnglishName($("set-en").value);
     if (locked) $("set-emp").value = locked;
   };
-  $("set-claim-tpl").onclick = async () => {
-    const [file] = await pickFiles("template", "Excel", { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] });
+  $("set-claim-tpl").onchange = async (event) => {
+    const file = event.target.files[0];
     if (!file) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
+    event.target.value = "";
     if (!(await workbookHasClaimSheet(bytes))) {
       $("claim-tpl-status").textContent = file.name + ": không có sheet MTVN-Period expenses, chưa dùng file này.";
       return;
@@ -986,10 +987,11 @@ function openSettings() {
       ACCOUNT: "set-account", BANK: "set-bank", BRANCH: "set-branch",
     });
   };
-  $("set-ot-tpl").onclick = async () => {
-    const [file] = await pickFiles("template", "Word", { "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"] });
+  $("set-ot-tpl").onchange = async (event) => {
+    const file = event.target.files[0];
     if (!file) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
+    event.target.value = "";
     const issue = await otTemplateIssue(bytes);
     if (issue) {
       $("ot-tpl-status").textContent = file.name + ": " + issue;
