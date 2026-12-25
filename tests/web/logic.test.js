@@ -400,7 +400,7 @@ describe("templates", () => {
       { manual: true, date: "23/12/2026", description: "KS", invoice: "12345", amounts: { 6: 800000 } },
       { manual: true, date: "23/12/2026", description: "Khóa máy", invoice: "", noInvoice: true, amounts: { 9: 500000 } },
     ], true, 120000);
-    expect(await claimSheetFormula(filled, 13, 10)).toBe("SUM(C13:I13)");
+    expect(await claimSheetFormula(filled, 13, 10)).toBe("SUM(D13:I13)");
     expect(await claimSheetFormula(filled, 13, 14)).toMatch(/^IF\(D13>0/);
     expect(Number(await claimSheetValue(filled, 13, 10))).toBe(120000);
     expect(await claimSheetValue(filled, 13, 14)).toBe("7120200");
@@ -427,7 +427,7 @@ describe("templates", () => {
       expect(await claimSheetValue(reused, line, column)).toBe("");
     }
     expect(await claimSheetValue(reused, 47, 10)).toBe("120000");
-    expect(await claimSheetFormula(reused, 14, 10)).toBe("SUM(C14:I14)");
+    expect(await claimSheetFormula(reused, 14, 10)).toBe("SUM(D14:I14)");
   });
 
   it("fits 32 claim rows and refuses more", async () => {
