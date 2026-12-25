@@ -5,9 +5,9 @@ import {
   chooseSaveMode, rememberClaimExport, textFromPdfItems, sortClaimRows, previewGroups,
   rowsForExport, manualAmountTotal, previewRowsForTag,
   manualCostType, manualInvoiceText, manualRowEmpty, manualRowProblems, manualTypeIdFromAmounts, claimExcelName, claimPdfName,
-  csaLinkPath, csaLinkBat, jobPathFromOutput, shouldCopyPdf, defaultSettings, backupFolderName, fieldsFromClaimTemplate,
-  looksLikeClaimFolder, reportSavePath, csaSourcePath, isCsaDestPath, csaSavePath,
-  csaRelativePath, csaFilesToSync, withSourceDates, serviceDateRecord, knownOldReport, relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate, formatClaimDate as claimDateText,
+  csaLinkPath, csaLinkBat, jobPathFromOutput, defaultSettings, backupFolderName, fieldsFromClaimTemplate,
+  looksLikeClaimFolder, reportSavePath, csaSourcePath, isCsaDestPath,
+  csaRelativePath, csaFilesToScan, serviceDateRecord, knownOldReport, relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate, formatClaimDate as claimDateText,
 } from "../../web/js/claim-logic.js";
 import {
   calculate, buildReason, clockIssue, TIME_CHOICES, endDateForCount, rememberOtExport, parseDate,
@@ -169,17 +169,13 @@ describe("other costs", () => {
     expect(manualTypeIdFromAmounts({ 5: 120000 })).toBe("entertain");
   });
 
-  it("shows the Job folder path and copies only newer CSA pdfs", () => {
+  it("shows the Job folder path and detects claim folders", () => {
     expect(defaultSettings().OUTPUT_DIR).toBe("");
     expect(defaultSettings().SOURCE_DIR).toBe("");
     expect(jobPathFromOutput("")).toBe("");
     expect(jobPathFromOutput("D:\\Documents\\Claim\\ClaimData")).toBe("D:\\Documents\\Claim\\ClaimData");
     expect(backupFolderName("20261217", "20261225", [])).toBe("20261217_backup20261225");
     expect(backupFolderName("20261217", "20261225", ["20261217_backup20261225"])).toBe("20261217_backup20261225_2");
-    expect(shouldCopyPdf(20, null)).toBe(true);
-    expect(shouldCopyPdf(20, 10)).toBe(true);
-    expect(shouldCopyPdf(10, 10)).toBe(false);
-    expect(shouldCopyPdf(10, 20)).toBe(false);
     expect(looksLikeClaimFolder("Claim_form", [])).toBe(true);
     expect(looksLikeClaimFolder("Job", ["HCM", "TINH"])).toBe(true);
     expect(looksLikeClaimFolder("Job", ["Claim_form", "CSA"])).toBe(false);
@@ -189,7 +185,6 @@ describe("other costs", () => {
     expect(csaSourcePath("")).toBe("");
     expect(isCsaDestPath("D:\\Documents\\Claim\\Job\\CSA")).toBe(true);
     expect(isCsaDestPath("C:\\Users\\lai-10\\AppData\\Roaming\\Mettler Toledo\\DSM\\GeneratedDocuments\\ServiceAssignments")).toBe(false);
-    expect(csaSavePath("D:\\Documents\\Claim\\Job", "CSA_sync")).toBe("D:\\Documents\\Claim\\Job\\CSA_sync");
     expect(fieldsFromClaimTemplate("Nhân viên/ Staff name:  Lại Hoàng Tuấn (Nick Lai)", "10029065", "Số Tài khoản/Account Number: 123", "Ngân hàng/Bank Name: VCB", "Chi nhánh/Branch: HCM")).toEqual({
       STAFF_NAME_VI: "Lại Hoàng Tuấn",
       STAFF_NAME_EN: "Nick Lai",
@@ -200,10 +195,10 @@ describe("other costs", () => {
     });
   });
 
-  it("derives the three editable save paths from the chosen folder", () => {
+  it("derives the editable save paths from the chosen folder", () => {
     const root = "D:\\Claim\\Job";
     expect(savePaths({ OUTPUT_DIR: "" })).toBe(null);
-    expect(savePaths({ OUTPUT_DIR: root + "\\" })).toEqual({ root, report: root + "\\Claim_form", csa: root + "\\CSA", ot: root + "\\OT" });
+    expect(savePaths({ OUTPUT_DIR: root + "\\" })).toEqual({ root, report: root + "\\Claim_form", ot: root + "\\OT" });
     expect(savePaths({ OUTPUT_DIR: "Job" }).report).toBe("Job\\Claim_form");
     expect(savePaths({ OUTPUT_DIR: root }, true).report).toBe(root);
     const edited = savePaths({ OUTPUT_DIR: root, REPORT_DIR: root + "\\2026\\Report", OT_OUTPUT_DIR: "E:\\OT" });
@@ -217,18 +212,14 @@ describe("other costs", () => {
     expect(relativeParts("D:\\Claim\\Job", "D:\\Claim\\Job\\..\\X")).toBe(null);
     expect(relativeParts("", "Job")).toBe(null);
     expect(rebasePath("Job", "D:\\Claim\\Job", "Job\\OT")).toBe("D:\\Claim\\Job\\OT");
-    expect(savePathProblem("Job", "Job\\Claim_form", "Job\\CSA", "Job\\OT")).toBe("");
-    expect(savePathProblem("Job", "Job\\Claim_form", "Job\\CSA", "E:\\OT")).toMatch(/OT phải nằm trong/);
-    expect(savePathProblem("Job", "Job\\Claim_form", "Job", "Job\\OT")).toMatch(/tách riêng/);
+    expect(savePathProblem("Job", "Job\\Claim_form", "Job\\OT")).toBe("");
+    expect(savePathProblem("Job", "Job\\Claim_form", "E:\\OT")).toMatch(/OT phải nằm trong/);
   });
 
-  it("syncs only reports made after the last claim date", () => {
+  it("scans only reports made after the last claim date", () => {
     const file = (path, day) => ({ name: path.split("/").pop(), webkitRelativePath: path, lastModified: new Date(2026, 11, day, 9).getTime() });
     const files = [file("SA/old.pdf", 10), file("SA/same.pdf", 15), file("SA/A/new.pdf", 16), file("SA/VT1.pdf", 20), file("SA/x.txt", 20)];
-    expect(csaFilesToSync(files, new Date(2026, 11, 15)).map(csaRelativePath)).toEqual(["A/new.pdf"]);
-    const copied = new Date(2026, 11, 25);
-    const dated = withSourceDates([{ path: "old.pdf", created: copied }, { path: "other.pdf", created: copied }], { "old.pdf": files[0].lastModified });
-    expect(dated.map((item) => item.created.getDate())).toEqual([10, 25]);
+    expect(csaFilesToScan(files, new Date(2026, 11, 15)).map(csaRelativePath)).toEqual(["A/new.pdf"]);
   });
 
   it("does not reread a report whose service date is already known to be old", () => {

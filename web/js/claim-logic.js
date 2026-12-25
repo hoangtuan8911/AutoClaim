@@ -21,7 +21,7 @@ const EN_MONTHS = {
 };
 
 export const SETTING_KEYS = [
-  "LOCATION", "SOURCE_DIR", "OUTPUT_DIR", "REPORT_DIR", "CSA_DIR", "WIN_USER", "ALLOWANCE", "OVERNIGHT",
+  "LOCATION", "SOURCE_DIR", "OUTPUT_DIR", "REPORT_DIR", "WIN_USER", "ALLOWANCE", "OVERNIGHT",
   "SETUP_DONE", "STAFF_NAME", "STAFF_NAME_VI", "STAFF_NAME_EN",
   "EMP_CODE", "ACCOUNT", "BANK", "BRANCH", "PDF_DATE_FORMAT",
   "OT_REQUEST_BY", "OT_POSITION", "OT_DEPARTMENT", "OT_MANAGER",
@@ -35,7 +35,6 @@ export function defaultSettings() {
     SOURCE_DIR: "",
     OUTPUT_DIR: "",
     REPORT_DIR: "",
-    CSA_DIR: "",
     WIN_USER: "",
     ALLOWANCE: DEFAULT_ALLOWANCE,
     OVERNIGHT: DEFAULT_OVERNIGHT,
@@ -286,12 +285,8 @@ export function csaRelativePath(file) {
   return parts.length > 1 ? parts.slice(1).join("/") : parts[0];
 }
 
-export function csaFilesToSync(files, cutoffDate) {
+export function csaFilesToScan(files, cutoffDate) {
   return (files || []).filter((file) => isCandidatePdf(file.name) && shouldReadClaimPdf(file.lastModified, cutoffDate));
-}
-
-export function withSourceDates(items, dates) {
-  return items.map((item) => (dates[item.path] ? { ...item, created: new Date(dates[item.path]) } : item));
 }
 
 export function serviceDateRecord(pdf, location, dateFormat) {
@@ -589,12 +584,6 @@ export function otSavePath(savePath) {
   return root ? root + "\\OT" : "";
 }
 
-export function csaSavePath(savePath, destName) {
-  const root = String(savePath || "").trim().replace(/[\\/]+$/, "");
-  const name = String(destName || "CSA").trim() || "CSA";
-  return root ? root + "\\" + name : "";
-}
-
 export function relativeParts(rootPath, path) {
   const split = (text) => String(text || "").trim().split(/[\\/]+/).filter(Boolean);
   const root = split(rootPath);
@@ -617,18 +606,13 @@ export function savePaths(settings, reportIsRoot = false) {
   return {
     root,
     report: inside(settings.REPORT_DIR, reportIsRoot ? root : reportSavePath(root)),
-    csa: inside(settings.CSA_DIR, csaSavePath(root)),
     ot: inside(settings.OT_OUTPUT_DIR, otSavePath(root)),
   };
 }
 
-export function savePathProblem(root, report, csa, ot) {
-  const lines = [["Đường dẫn chứa report", report], ["Đường dẫn chứa CSA đồng bộ", csa], ["Đường dẫn chứa OT", ot]];
-  for (const [label, path] of lines) {
+export function savePathProblem(root, report, ot) {
+  for (const [label, path] of [["Đường dẫn chứa report", report], ["Đường dẫn chứa OT", ot]]) {
     if (!relativeParts(root, path)) return label + " phải nằm trong " + root + ".";
-  }
-  if (relativeParts(csa, report) || relativeParts(csa, ot)) {
-    return "Thư mục CSA đồng bộ phải tách riêng, không chứa report hoặc OT.";
   }
   return "";
 }
@@ -656,11 +640,6 @@ export function backupFolderName(folderName, dayStamp, existingNames) {
   let index = 2;
   while (used.has(base + "_" + index)) index += 1;
   return base + "_" + index;
-}
-
-export function shouldCopyPdf(sourceModified, destModified) {
-  if (destModified == null || Number.isNaN(Number(destModified))) return true;
-  return Number(sourceModified) > Number(destModified);
 }
 
 export function csaLinkPath(claimFolderPath) {

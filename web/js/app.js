@@ -4,9 +4,9 @@ import {
   isCandidatePdf, scanCutoffDate, shouldReadClaimPdf, previewGroups, rowsForExport, sortClaimRows, chooseSaveMode, rememberClaimExport,
   manualAmountTotal, previewRowsForTag, MANUAL_COST_TYPES, manualCostType,
   manualInvoiceText, manualRowEmpty, manualRowProblems, manualTypeIdFromAmounts, claimExcelName, claimPdfName,
-  folderLeafName, jobPathFromOutput, shouldCopyPdf, backupFolderName, fieldsFromClaimTemplate,
-  looksLikeClaimFolder, csaSourcePath, isCsaDestPath, parentFolderPath,
-  csaRelativePath, csaFilesToSync, withSourceDates, serviceDateRecord, knownOldReport, relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate,
+  folderLeafName, jobPathFromOutput, backupFolderName, fieldsFromClaimTemplate,
+  looksLikeClaimFolder, csaSourcePath, isCsaDestPath,
+  csaRelativePath, csaFilesToScan, serviceDateRecord, knownOldReport, relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate,
   fieldProblems, todayStamp, newerFolderNames, PDF_DATE_FORMATS, employeeCodeForEnglishName,
 } from "./claim-logic.js";
 import {
@@ -23,9 +23,9 @@ import {
 import { watchAuth, registerAccount, loginAccount, logoutAccount, clearRestoredSession } from "./auth.js";
 import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, saveTemplate, clearTemplate, saveTracking } from "./store.js";
 import {
-  supportsFolders, pickFolder, rememberFolder, readCsaDates, rememberCsaDates, readServiceDates, rememberServiceDates, restoreFolder, getNestedDirectory, ensurePermission, walkPdfs,
+  supportsFolders, pickFolder, rememberFolder, readServiceDates, rememberServiceDates, restoreFolder, getNestedDirectory, ensurePermission,
   findClaimDates, getDirectory, writeFile, fileExists, removeDirectory, downloadBytes, listChildNames, readSavedFile,
-  forgetFolder, directoryExists, backupDirectory, openCsaDest,
+  forgetFolder, directoryExists, backupDirectory,
 } from "./folders.js";
 import { extractPdfText, buildReportPdf } from "./claim-pdf.js";
 import { fillClaimWorkbook, workbookHasClaimSheet, claimAmountColumns, claimSheetValue } from "./claim-xlsx.js";
@@ -44,8 +44,9 @@ const state = {
   popupDone: null,
   claimTemplate: null,
   otTemplate: null,
-  folders: { job: null, csa: null, claim: null, ot: null },
+  folders: { job: null, claim: null, ot: null },
   csaFiles: [],
+  csaFresh: false,
   preview: null,
   manuals: [],
   claimBusy: false,
@@ -192,15 +193,15 @@ function renderResult(boxId, files) {
     return;
   }
   box.classList.remove("hidden");
-  box.innerHTML = "<h3>Kết quả xuất</h3>" + files.map((file, index) => {
+  box.innerHTML = "<h3>Kết quả xuất</h3><div class='result-grid'>" + files.map((file, index) => {
     const pdf = file.mime === "application/pdf";
-    const path = file.saved && file.path ? "<span>" + escapeHtml(file.path) + "</span>" : "";
-    return "<div class='result-row'><span>" + escapeHtml(file.name) + "</span>" + path
+    const path = file.saved && file.path ? file.path : file.name;
+    return "<span class='result-name'>" + escapeHtml(path) + "</span><div class='row'>"
       + ((pdf || file.saved) ? "<button type='button' class='btn-accent' data-view='" + index + "'>Xem</button>" : "")
       + (pdf ? "<button type='button' class='btn-open' data-print='" + index + "'>In</button>" : "")
       + (file.saved ? "" : "<button type='button' class='btn-run' data-save='" + index + "'>Tải</button>")
       + "</div>";
-  }).join("") + "<p><button type='button' class='btn-accent' data-close-result>Đóng kết quả</button></p>";
+  }).join("") + "</div><p><button type='button' class='btn-accent' data-close-result>Đóng kết quả</button></p>";
   box.querySelectorAll("[data-view]").forEach((button) => {
     button.onclick = async () => {
       const file = files[Number(button.dataset.view)];
@@ -303,7 +304,6 @@ function jobReady() {
 async function bindJob(handle, create, write = true, settings = state.settings) {
   state.folders.job = handle;
   state.folders.claim = null;
-  state.folders.csa = null;
   state.folders.ot = null;
   if (!handle) return false;
   let paths;
@@ -319,13 +319,6 @@ async function bindJob(handle, create, write = true, settings = state.settings) 
     state.folders.ot = await getNestedDirectory(handle, relativeParts(paths.root, paths.ot), create);
   } catch {
     state.folders.ot = null;
-  }
-  try {
-    const parts = relativeParts(paths.root, paths.csa);
-    const name = parts.pop();
-    state.folders.csa = await openCsaDest(await getNestedDirectory(handle, parts, create), create, name);
-  } catch {
-    state.folders.csa = null;
   }
   return true;
 }
@@ -372,7 +365,6 @@ function paintFolderStatus() {
   $("folder-status").textContent = [
     "CSA gốc: " + (savedCsaPath() || "chưa chọn"),
     "Lưu report: " + (paths?.report || "chưa chọn"),
-    "Lưu CSA: " + (paths?.csa || "chưa chọn"),
     "Lưu OT: " + (paths?.ot || "chưa chọn"),
   ].join(" · ");
 }
@@ -454,16 +446,15 @@ function fillPreviewTable(id, rows, tag) {
   });
 }
 
-function askCsaFiles(syncedCount, datesKnown) {
+function askCsaFiles() {
   return new Promise((resolve) => {
-    const canReuse = syncedCount && datesKnown;
-    const reuse = canReuse
-      ? `<button id="csa-reuse" class="btn-accent" type="button">Quét bản đã đồng bộ (${syncedCount} report)</button>`
+    const reuse = state.csaFiles.length
+      ? `<button id="csa-reuse" class="btn-accent" type="button">Quét lại thư mục vừa chọn (${pdfCount(state.csaFiles)} report)</button>`
       : "";
-    showPopup("Đồng bộ CSA", `
+    showPopup("Chọn CSA gốc", `
       <div class="stack">
         <label class="field">Đường dẫn CSA gốc <input id="csa-path" class="w-path" value="${escapeHtml(savedCsaPath())}"></label>
-        <p class="note">Bấm Chọn CSA gốc, dán đường dẫn trên vào ô Folder của hộp chọn. App chỉ đồng bộ và quét report sau ngày claim cuối.${syncedCount && !datesKnown ? " Các report copy trước đây chưa có ngày gốc, nên cần chọn CSA gốc một lần để app nhận lại ngày." : ""}</p>
+        <p class="note">Bấm Chọn CSA gốc, dán đường dẫn trên vào ô Folder của hộp chọn. App đọc thẳng report sau ngày claim cuối, không copy file.</p>
         <p id="csa-path-error" class="skip"></p>
         <div class="row"><button id="csa-confirm" class="btn-run" type="button">Chọn CSA gốc và quét</button>${reuse}</div>
       </div>`);
@@ -473,7 +464,7 @@ function askCsaFiles(syncedCount, datesKnown) {
       hidePopup();
       resolve(files);
     };
-    if (canReuse) $("csa-reuse").onclick = () => finish([]);
+    if (reuse) $("csa-reuse").onclick = () => finish(state.csaFiles);
     $("csa-confirm").onclick = async () => {
       const path = $("csa-path").value.trim();
       const files = await chooseCsaSource();
@@ -509,31 +500,6 @@ function chooseCsaSource() {
   });
 }
 
-async function syncCsaFiles(files, destRoot, onProgress) {
-  const pdfs = files;
-  let copied = 0;
-  for (let index = 0; index < pdfs.length; index += 1) {
-    const file = pdfs[index];
-    onProgress("Đang đồng bộ report " + (index + 1) + "/" + pdfs.length + ": " + file.name);
-    await paintSoon();
-    const parts = csaRelativePath(file).split("/");
-    const name = parts.pop();
-    let dir = destRoot;
-    for (const part of parts) dir = await getDirectory(dir, part, true);
-    let destModified = null;
-    try {
-      const existing = await (await dir.getFileHandle(name, { create: false })).getFile();
-      destModified = existing.lastModified;
-    } catch {
-      destModified = null;
-    }
-    if (!shouldCopyPdf(file.lastModified, destModified)) continue;
-    await writeFile(dir, name, new Uint8Array(await file.arrayBuffer()));
-    copied += 1;
-  }
-  return { copied, total: pdfs.length };
-}
-
 async function scanClaim() {
   if (state.claimBusy) return;
   if (!setupComplete(state.settings)) {
@@ -545,11 +511,6 @@ async function scanClaim() {
     logClaim("Chọn thư mục lưu trong Cấu hình.");
     return;
   }
-  if (!state.folders.csa) {
-    setStatus("claim-status", "Chưa mở được thư mục lưu CSA. Chọn lại thư mục lưu trong Cấu hình.", "bad");
-    logClaim("Chưa mở được thư mục lưu CSA. Chọn lại thư mục lưu trong Cấu hình.");
-    return;
-  }
   const scope = document.querySelector("input[name=scope]:checked").value;
   const problems = fieldProblems(state.settings, scope, readDateValue("city-date"), readDateValue("province-date"));
   if (problems.size) {
@@ -557,34 +518,25 @@ async function scanClaim() {
     logClaim("Thiếu hoặc sai ngày claim cuối / setting.");
     return;
   }
-  let synced = [];
-  let sourceFiles = state.csaFiles;
-  state.csaFiles = [];
-  if (!sourceFiles.length) {
-    synced = await walkPdfs(state.folders.csa);
-    sourceFiles = await askCsaFiles(synced.length, Object.keys(await readCsaDates()).length > 0);
-  }
+  const sourceFiles = state.csaFresh ? state.csaFiles : await askCsaFiles();
   if (!sourceFiles) {
     setStatus("claim-status", "Chưa chọn thư mục CSA gốc.", "bad");
     logClaim("Chưa chọn thư mục CSA gốc.");
     return;
   }
+  state.csaFiles = sourceFiles;
+  state.csaFresh = false;
   setClaimBusy(true);
   try {
     const location = normalizeLocation(state.settings.LOCATION);
     const cutoff = scanCutoffDate(scope, location, readDateValue("city-date"), readDateValue("province-date"));
-    if (sourceFiles.length) {
-      setStatus("claim-status", "Đang tìm report sau ngày " + formatClaimDate(cutoff) + "...", "busy");
-      await paintSoon();
-      await rememberCsaDates(Object.fromEntries(sourceFiles.map((file) => [csaRelativePath(file), file.lastModified])));
-      await syncCsaFiles(csaFilesToSync(sourceFiles, cutoff), state.folders.csa, (text) => setStatus("claim-status", text, "busy"));
-      synced = await walkPdfs(state.folders.csa);
-    }
-    const chosen = withSourceDates(synced, await readCsaDates());
+    setStatus("claim-status", "Đang tìm report sau ngày " + formatClaimDate(cutoff) + "...", "busy");
+    await paintSoon();
     const serviceDates = await readServiceDates();
     const dateFormat = state.settings.PDF_DATE_FORMAT;
-    const candidates = chosen.filter((item) => isCandidatePdf(item.name) && shouldReadClaimPdf(item.created, cutoff)
-      && !knownOldReport(item, serviceDates[item.path], cutoff, dateFormat));
+    const candidates = csaFilesToScan(sourceFiles, cutoff)
+      .map((file) => ({ name: file.name, path: csaRelativePath(file), file, created: new Date(file.lastModified) }))
+      .filter((item) => !knownOldReport(item, serviceDates[item.path], cutoff, dateFormat));
     const pdfs = [];
     for (let index = 0; index < candidates.length; index += 1) {
       const item = candidates[index];
@@ -799,8 +751,7 @@ function settingsFormHtml() {
         <p id="job-status" class="note">Trình duyệt chỉ cho app biết tên thư mục. Muốn hiện đủ đường dẫn thì gõ thêm phần phía trước.</p>
         <div id="save-path-lines" class="stack ${paths ? "" : "hidden"}">
           <label class="field">1. Đường dẫn chứa report <input id="set-report-dir" class="w-path" value="${escapeHtml(paths?.report)}"></label>
-          <label class="field">2. Đường dẫn chứa CSA đồng bộ <input id="set-csa-dir" class="w-path" value="${escapeHtml(paths?.csa)}"></label>
-          <label class="field">3. Đường dẫn chứa OT <input id="set-ot-dir" class="w-path" value="${escapeHtml(paths?.ot)}"></label>
+          <label class="field">2. Đường dẫn chứa OT <input id="set-ot-dir" class="w-path" value="${escapeHtml(paths?.ot)}"></label>
         </div>
       </div>
       <div class="card stack">
@@ -849,7 +800,6 @@ function readSettingsForm() {
   next.LOCATION = $("set-location").value;
   next.OUTPUT_DIR = jobPathFromOutput($("set-job-path").value);
   next.REPORT_DIR = jobPathFromOutput($("set-report-dir").value);
-  next.CSA_DIR = jobPathFromOutput($("set-csa-dir").value);
   next.OT_OUTPUT_DIR = jobPathFromOutput($("set-ot-dir").value);
   next.WIN_USER = $("set-win-user").value.trim();
   next.SOURCE_DIR = $("set-csa-source").value.trim() || csaSourcePath(next.WIN_USER);
@@ -927,7 +877,7 @@ function fillFromTemplate(statusId, name, fields, inputs) {
 function openSettings() {
   const draft = { job: state.folders.job, jobPicked: false, csaFiles: [], claimTemplate: null, otTemplate: null };
   let shownRoot = savedJobPath();
-  const pathInputs = ["set-report-dir", "set-csa-dir", "set-ot-dir"];
+  const pathInputs = ["set-report-dir", "set-ot-dir"];
   const showRoot = (root) => {
     if (!root) return;
     if (shownRoot) pathInputs.forEach((id) => { $(id).value = rebasePath(shownRoot, root, $(id).value); });
@@ -971,7 +921,6 @@ function openSettings() {
     showRoot(root);
     $("set-job-path").value = root;
     $("set-report-dir").value = paths.report;
-    $("set-csa-dir").value = paths.csa;
     $("set-ot-dir").value = paths.ot;
     $("job-status").textContent = "Đã chọn thư mục " + handle.name + ". Muốn hiện đủ đường dẫn thì gõ thêm phần phía trước. Thư mục con được tạo khi bấm Lưu.";
   };
@@ -983,7 +932,7 @@ function openSettings() {
     draft.csaFiles = count ? files : [];
     if (count && !$("set-csa-source").value.trim()) $("set-csa-source").value = name;
     $("csa-source-status").textContent = count
-      ? "Đã chọn " + name + ": " + count + " report. Report được đồng bộ khi bấm Chạy."
+      ? "Đã chọn " + name + ": " + count + " report. App đọc khi bấm Chạy."
       : "Thư mục " + name + " không có report PDF.";
   };
   $("clear-settings").onclick = async () => {
@@ -1004,9 +953,9 @@ function openSettings() {
       state.otTemplate = null;
       state.folders.job = null;
       state.folders.claim = null;
-      state.folders.csa = null;
       state.folders.ot = null;
       state.csaFiles = [];
+      state.csaFresh = false;
       state.settingsDirty = false;
       paintFolderStatus();
       paintOtIdentity();
@@ -1079,7 +1028,7 @@ function settingsProblem(next, draft) {
   if (draft.job && folderLeafName(next.OUTPUT_DIR).toLowerCase() !== draft.job.name.toLowerCase()) {
     return "Đường dẫn lưu phải kết thúc bằng thư mục đã chọn: " + draft.job.name + ".";
   }
-  return savePathProblem(next.OUTPUT_DIR, next.REPORT_DIR, next.CSA_DIR, next.OT_OUTPUT_DIR);
+  return savePathProblem(next.OUTPUT_DIR, next.REPORT_DIR, next.OT_OUTPUT_DIR);
 }
 
 async function saveSettingsDraft(draft, onProgress) {
@@ -1092,11 +1041,10 @@ async function saveSettingsDraft(draft, onProgress) {
     const names = await listChildNames(draft.job).catch(() => []);
     const untouched = !state.settings.REPORT_DIR && next.REPORT_DIR === savePaths({ OUTPUT_DIR: next.OUTPUT_DIR }).report;
     if (!draft.jobPicked && untouched && looksLikeClaimFolder(draft.job.name, names)) next.REPORT_DIR = next.OUTPUT_DIR;
-    if (!(await bindJob(draft.job, true, true, next)) || !state.folders.csa || !state.folders.ot) {
+    if (!(await bindJob(draft.job, true, true, next)) || !state.folders.ot) {
       state.folders = previous;
       return "Chưa tạo được thư mục trong " + draft.job.name + ". Cho phép ghi rồi bấm Lưu lại.";
     }
-    next.CSA_DIR = parentFolderPath(next.CSA_DIR) + "\\" + state.folders.csa.name;
   }
   try {
     await saveSettings(state.user.uid, next);
@@ -1112,7 +1060,10 @@ async function saveSettingsDraft(draft, onProgress) {
   state.otTemplate = draft.otTemplate || state.otTemplate;
   paintFolderStatus();
   paintOtIdentity();
-  if (draft.csaFiles.length) state.csaFiles = draft.csaFiles;
+  if (draft.csaFiles.length) {
+    state.csaFiles = draft.csaFiles;
+    state.csaFresh = true;
+  }
   return "";
 }
 
@@ -1360,15 +1311,15 @@ async function enterApp(user) {
   state.trackingError = data.trackingError || "";
   state.claimTemplate = data.claimTemplate;
   state.otTemplate = data.otTemplate;
+  state.csaFiles = [];
+  state.csaFresh = false;
   state.folders.job = await restoreFolder("job");
   state.folders.claim = null;
-  state.folders.csa = null;
   if (state.folders.job) {
     try {
       await bindJob(state.folders.job, false, false);
     } catch {
       state.folders.claim = null;
-      state.folders.csa = null;
     }
   }
   $("auth-screen").classList.add("hidden");
@@ -1656,8 +1607,8 @@ function bind() {
   $("btn-help").onclick = () => showPopup("Hướng dẫn", `
     <ol>
       <li>Đăng ký hoặc đăng nhập bằng tên và mật khẩu. Mỗi lần mở lại trang hoặc refresh phải đăng nhập lại.</li>
-      <li>Mở Cấu hình. Nhập tên tài khoản Windows để có đường dẫn CSA gốc, bấm Chọn CSA gốc rồi dán đường dẫn đó vào ô Folder. Bấm Chọn nơi lưu để chọn thư mục lưu file xuất. App hiện ba đường dẫn chứa report, CSA đồng bộ và OT, sửa được nhưng phải nằm trong nơi lưu. Chọn Template Claim và Template OT để app tự điền thông tin, hoặc điền tay. Bấm Lưu ở đầu hoặc cuối trang. Nút Xóa setting xóa cấu hình của tài khoản đang đăng nhập, lịch sử vẫn giữ.</li>
-      <li>Tab Claim công tác: bấm Lấy ngày để đọc ngày claim cuối. Không có ngày cũ thì app chọn ngày đầu tháng này, hoặc đầu tháng trước nếu hôm nay trước ngày 5. Bấm Chạy, chọn CSA gốc để đồng bộ và quét report sau ngày claim cuối, hoặc quét bản đã đồng bộ. Xem trước rồi Xác nhận xuất. Nếu thư mục ngày đã có, app đổi tên thư mục cũ thành tên cũ_backup ngày xuất.</li>
+      <li>Mở Cấu hình. Nhập tên tài khoản Windows để có đường dẫn CSA gốc, bấm Chọn CSA gốc rồi dán đường dẫn đó vào ô Folder. Bấm Chọn nơi lưu để chọn thư mục lưu file xuất. App hiện hai đường dẫn chứa report và OT, sửa được nhưng phải nằm trong nơi lưu. Chọn Template Claim và Template OT để app tự điền thông tin, hoặc điền tay. Bấm Lưu ở đầu hoặc cuối trang. Nút Xóa setting xóa cấu hình của tài khoản đang đăng nhập, lịch sử vẫn giữ.</li>
+      <li>Tab Claim công tác: bấm Lấy ngày để đọc ngày claim cuối. Không có ngày cũ thì app chọn ngày đầu tháng này, hoặc đầu tháng trước nếu hôm nay trước ngày 5. Bấm Chạy, chọn CSA gốc, app đọc report sau ngày claim cuối. Bấm Chạy lại khi chưa tải lại trang thì có thể quét lại thư mục vừa chọn. Xem trước rồi Xác nhận xuất. Nếu thư mục ngày đã có, app đổi tên thư mục cũ thành tên cũ_backup ngày xuất.</li>
       <li>Tab OT Claim: nhập ca, xem trước, xuất PDF.</li>
       <li>Khi xuất Job hoặc OT, nhập ngày dự kiến nhận. Tab Theo dõi xem Tổng chờ nhận, Quá hạn, Đã nhận. Bấm khoản để ghi đợt nhận.</li>
       <li>Trong lúc Chạy hoặc xuất, dòng trạng thái hiện đang làm gì. Xong thì hiện kết quả. File đã lưu vào thư mục thì hiện đường dẫn. Excel đã lưu có nút Xem. PDF đã lưu thì Xem và In từ file trong thư mục. Chỉ khi không ghi được thư mục mới bấm Tải.</li>
