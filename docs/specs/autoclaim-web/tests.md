@@ -14,6 +14,7 @@ PDF CSA thật lấy từ thư mục CSA trên máy anh khi chạy test thủ c�
 | TW05 | F2 | Biên | Mật khẩu 7 ký tự | Đăng ký | Không tạo tài khoản. Báo tối thiểu 8 ký tự | Có |
 | TW06 | F2 | Lỗi | Hai ô mật khẩu khác nhau | Đăng ký | Không tạo tài khoản | Có |
 | TW07 | F3 | Bình thường | Tài khoản đúng | Đăng nhập, rồi Đăng xuất | Vào app, rồi về màn đăng nhập | Thủ công |
+| TW07b | F3 | Bình thường | Đã đăng nhập | Refresh trang | Dừng ở màn đăng nhập. Không vào app khi chưa bấm Đăng nhập | Thủ công |
 | TW08 | F3, F4 | Lỗi | Sai mật khẩu. Bấm quên mật khẩu nếu có dòng chữ | Đăng nhập | Không vào app. Màn hình nói bản này không khôi phục mật khẩu | Thủ công |
 | TW09 | F5, BR8 | Bình thường | User A lưu khu vực HCM. User B chưa có setting | Đăng nhập B, rồi lại A | B không thấy HCM của A. A vẫn thấy HCM | Thủ công |
 | TW10 | F5 | Bình thường | Đổi tiền ăn, Lưu, đăng nhập máy hoặc trình duyệt khác cùng tài khoản | Mở Cấu hình | Tiền ăn mới còn đó | Thủ công |

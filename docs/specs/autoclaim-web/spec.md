@@ -45,7 +45,7 @@ Tên file và cấu trúc thư mục claim giữ như bản desktop khi ghi đư
 |---|---|---|---|
 | F1 | Mở bằng link | Người dùng mở link app trên Chrome hoặc Edge. Không chạy exe, không chạy file Python trên máy | Bắt buộc |
 | F2 | Đăng ký | Form có tên đăng nhập, mật khẩu, nhập lại mật khẩu. Tên đã có thì báo trùng, không tạo tài khoản. Đăng ký xong vào luôn app với tài khoản đó | Bắt buộc |
-| F3 | Đăng nhập, đăng xuất | Sai tên hoặc mật khẩu thì báo, không vào app. Đăng xuất thì về màn đăng nhập. Tài khoản A không thấy setting, template riêng, hay lịch sử của tài khoản B | Bắt buộc |
+| F3 | Đăng nhập, đăng xuất | Sai tên hoặc mật khẩu thì báo, không vào app. Đăng xuất thì về màn đăng nhập. Mỗi lần mở trang hoặc refresh thì dừng ở màn đăng nhập, chỉ vào app sau khi bấm Đăng nhập hoặc Đăng ký. Tài khoản A không thấy setting, template riêng, hay lịch sử của tài khoản B | Bắt buộc |
 | F4 | Quên mật khẩu | Bản này không khôi phục mật khẩu. Màn đăng nhập ghi rõ điều đó | Bắt buộc |
 
 ### 5.2 Setting và template theo tài khoản
@@ -110,7 +110,7 @@ Giữ F3–F9, F12–F17 của spec OT đã chốt: nhận loại ngày, cắt g
 - Trên GitHub: source app web, template mặc định, hướng dẫn, logo. Không có setting cá nhân, không có mật khẩu, không có file claim đã xuất.
 - Trên dịch vụ đăng nhập: tài khoản, setting, template riêng, lịch sử claim, lịch sử OT.
 - Trên máy: thư mục CSA gốc, template người dùng tự giữ nếu muốn, file Excel/PDF đã xuất hoặc đã tải về.
-- Trình duyệt chỉ nhớ phiên đăng nhập và quyền thư mục trong lúc dùng. Không dùng `settings.dat` làm chỗ lưu chính.
+- Trình duyệt nhớ quyền thư mục trong lúc dùng. Mở lại trang hoặc refresh thì không giữ phiên đăng nhập. Không dùng `settings.dat` làm chỗ lưu chính.
 
 ## 9. Xử lý lỗi & ngoại lệ
 | Tình huống | Hành vi của app |
@@ -190,6 +190,7 @@ Giữ F3–F9, F12–F17 của spec OT đã chốt: nhận loại ngày, cắt g
 | 2026-12-25 | 1.2 | Hiện trạng thái đang chạy và khối kết quả Xem / In / Tải | Anh duyệt F27–F30 |
 | 2026-12-25 | 1.3 | Chạy chỉ đọc PDF có ngày sửa sau mốc ngày claim cuối | Anh duyệt, tránh đọc hết report cũ |
 | 2026-12-25 | 1.4 | Chi phí khác có Nội dung, nhiều dòng, mở lại sửa được | Anh duyệt F14 |
+| 2026-12-25 | 1.5 | Mở lại trang hoặc refresh thì dừng ở màn đăng nhập | Anh chốt, không tự vào app từ phiên cũ |
 | 2026-12-25 | 1.0 | Anh duyệt spec | Gate 1 |
 | 2026-12-25 | 1.0 | Anh duyệt plan và bộ test. Repo tên AutoClaim. Database kết nối như PI Dashboard | Gate 2. Chi tiết Firebase ghi ở plan |
 | 2026-12-25 | 1.0 | Anh chọn giữ project Firebase cũ `tkb-todo-app`, tên hiển thị AutoClaim | Mã project không đổi được. Dữ liệu AutoClaim để nhánh riêng, không đụng TKB_TODO và ISSUE_Follow |

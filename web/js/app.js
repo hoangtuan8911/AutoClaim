@@ -18,7 +18,7 @@ import {
   applyJobReceipt, applyOtReceipt, jobReceived, jobWaiting, otReceivedHours, otWaitingHours,
   needsMore, isOverdue, waitingTotals, viewItems, closeNote, REASONS,
 } from "./track-logic.js";
-import { watchAuth, registerAccount, loginAccount, logoutAccount } from "./auth.js";
+import { watchAuth, registerAccount, loginAccount, logoutAccount, clearRestoredSession } from "./auth.js";
 import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, saveTemplate, saveTracking } from "./store.js";
 import {
   supportsFolders, pickFolder, restoreFolder, ensurePermission, walkPdfs,
@@ -1405,7 +1405,7 @@ function bind() {
   };
   $("btn-help").onclick = () => showPopup("Hướng dẫn", `
     <ol>
-      <li>Đăng ký hoặc đăng nhập bằng tên và mật khẩu.</li>
+      <li>Đăng ký hoặc đăng nhập bằng tên và mật khẩu. Mỗi lần mở lại trang hoặc refresh phải đăng nhập lại.</li>
       <li>Mở Cấu hình, điền thông tin, lưu đường dẫn CSA, chọn thư mục lưu claim và OT.</li>
       <li>Tab Claim công tác: chọn ngày claim cuối, bấm Chạy, kiểm tra đường dẫn CSA, bấm Xác nhận quét. App đọc thư mục liên kết CSA cạnh thư mục claim. Nếu chưa có liên kết, chạy Tao_CSA.bat một lần rồi chọn thư mục CSA. Xem trước, rồi Xác nhận xuất.</li>
       <li>Tab OT Claim: nhập ca, xem trước, xuất PDF.</li>
@@ -1502,17 +1502,12 @@ async function boot() {
     return;
   }
   bind();
+  await clearRestoredSession();
   watchAuth(async (user) => {
-    if (!user) {
-      $("app-screen").classList.add("hidden");
-      $("auth-screen").classList.remove("hidden");
-      state.user = null;
-      return;
-    }
-    if (!state.user) {
-      state.login = (user.email || "").split("@")[0];
-      await enterApp(user);
-    }
+    if (user) return;
+    $("app-screen").classList.add("hidden");
+    $("auth-screen").classList.remove("hidden");
+    state.user = null;
   });
 }
 
