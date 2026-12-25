@@ -165,6 +165,17 @@ function ensureCell(sheetData, rowNumber, colNumber, ns) {
   return cell;
 }
 
+function clearClaimRows(sheetData) {
+  for (let row = 13; row <= 44; row += 1) {
+    for (let column = 1; column <= 9; column += 1) {
+      const cell = findCell(sheetData, row, column);
+      if (!cell || cellFormula(cell)) continue;
+      while (cell.firstChild) cell.removeChild(cell.firstChild);
+      cell.removeAttribute("t");
+    }
+  }
+}
+
 function findCell(sheetData, rowNumber, colNumber) {
   const row = childrenByName(sheetData, "row").find((item) => Number(item.getAttribute("r")) === rowNumber);
   if (!row) return null;
@@ -243,6 +254,7 @@ export async function fillClaimWorkbook(templateBytes, settings, rows, isTinh, a
   setInline(ensureCell(sheetData, 7, 1, ns), BANK_PREFIX + String(settings.BANK || "").trim());
   setInline(ensureCell(sheetData, 8, 1, ns), BRANCH_PREFIX + String(settings.BRANCH || "").trim());
 
+  clearClaimRows(sheetData);
   const scanned = rows.filter((item) => !item.manual).sort((a, b) => parseClaimDate(a.date) - parseClaimDate(b.date));
   const extras = rows.filter((item) => item.manual);
   const sorted = [...scanned, ...extras];
