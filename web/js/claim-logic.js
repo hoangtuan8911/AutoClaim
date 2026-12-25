@@ -33,7 +33,7 @@ export function defaultSettings() {
   return {
     LOCATION: "",
     SOURCE_DIR: "C:\\Users\\lai-10\\AppData\\Roaming\\Mettler Toledo\\DSM\\GeneratedDocuments\\ServiceAssignments",
-    OUTPUT_DIR: "",
+    OUTPUT_DIR: "D:\\Documents\\Claim\\Job\\Claim_form",
     ALLOWANCE: DEFAULT_ALLOWANCE,
     OVERNIGHT: DEFAULT_OVERNIGHT,
     SETUP_DONE: "",
@@ -510,6 +510,39 @@ export function claimExcelName(tag, date = new Date()) {
 
 export function claimPdfName(tag, date = new Date()) {
   return "Report_" + tag + "_" + claimFileStamp(date) + ".pdf";
+}
+
+export function folderLeafName(path) {
+  const clean = String(path || "").trim().replace(/[\\/]+$/, "");
+  const parts = clean.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || "";
+}
+
+export function parentFolderPath(path) {
+  const clean = String(path || "").trim().replace(/[\\/]+$/, "");
+  const cut = Math.max(clean.lastIndexOf("\\"), clean.lastIndexOf("/"));
+  return cut > 0 ? clean.slice(0, cut) : "";
+}
+
+export function csaLinkPath(claimFolderPath) {
+  const parent = parentFolderPath(claimFolderPath);
+  return parent ? parent + "\\CSA" : "";
+}
+
+export function csaLinkBat(claimFolderPath, sourcePath) {
+  const link = csaLinkPath(claimFolderPath);
+  const source = String(sourcePath || "").trim().replace(/[\\/]+$/, "");
+  if (!link || !source) return "";
+  return [
+    "@echo off",
+    "if exist \"" + link + "\" (",
+    "  echo Lien ket CSA da co.",
+    ") else (",
+    "  mklink /J \"" + link + "\" \"" + source + "\"",
+    ")",
+    "pause",
+    "",
+  ].join("\r\n");
 }
 
 export function previewRowsForTag(groups, manuals, tag) {
