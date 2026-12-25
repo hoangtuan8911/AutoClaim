@@ -415,6 +415,21 @@ describe("templates", () => {
     expect(Number(await claimSheetValue(filled, 47, 10))).toBe(1420000);
   });
 
+  it("clears old claim rows when a filled file is reused as the template", async () => {
+    const person = { STAFF_NAME_VI: "A", STAFF_NAME_EN: "B", EMP_CODE: "1", ACCOUNT: "9", BANK: "V", BRANCH: "H" };
+    const row = (day) => ({ date: day + "/12/2026", company: "Cty " + day, state: "Dong Nai" });
+    const hotel = { manual: true, date: "09/12/2026", description: "KS", invoice: "777", amounts: { 6: 850000 } };
+    const blank = new Uint8Array(readFileSync("web/templates/Template_Claim.xlsx"));
+    const used = await fillClaimWorkbook(blank, person, [row("01"), row("02"), hotel], true, 120000);
+    const reused = await fillClaimWorkbook(used, person, [row("07")], true, 120000);
+    expect(await claimSheetValue(reused, 13, 1)).toBe("07/12/2026");
+    for (const [line, column] of [[14, 1], [14, 2], [14, 4], [15, 1], [15, 3], [15, 6]]) {
+      expect(await claimSheetValue(reused, line, column)).toBe("");
+    }
+    expect(await claimSheetValue(reused, 47, 10)).toBe("120000");
+    expect(await claimSheetFormula(reused, 14, 10)).toBe("SUM(C14:I14)");
+  });
+
   it("reads the OT identity from the template", async () => {
     const template = new Uint8Array(readFileSync("web/templates/OT Form.docx"));
     expect(await readOtTemplateFields(template)).toEqual({
