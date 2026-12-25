@@ -6,7 +6,7 @@ import {
   manualInvoiceText, manualRowEmpty, manualRowProblems, manualTypeIdFromAmounts, claimExcelName, claimPdfName,
   folderLeafName, jobPathFromOutput, shouldCopyPdf, backupFolderName, fieldsFromClaimTemplate,
   looksLikeClaimFolder, csaSourcePath, isCsaDestPath, parentFolderPath,
-  relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate,
+  csaRelativePath, csaFilesToSync, withSourceDates, relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate,
   fieldProblems, todayStamp, newerFolderNames, PDF_DATE_FORMATS, employeeCodeForEnglishName,
 } from "./claim-logic.js";
 import {
@@ -23,7 +23,7 @@ import {
 import { watchAuth, registerAccount, loginAccount, logoutAccount, clearRestoredSession } from "./auth.js";
 import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, saveTemplate, clearTemplate, saveTracking } from "./store.js";
 import {
-  supportsFolders, pickFolder, rememberFolder, restoreFolder, getNestedDirectory, ensurePermission, walkPdfs,
+  supportsFolders, pickFolder, rememberFolder, readCsaDates, rememberCsaDates, restoreFolder, getNestedDirectory, ensurePermission, walkPdfs,
   findClaimDates, getDirectory, writeFile, fileExists, removeDirectory, downloadBytes, listChildNames, readSavedFile,
   forgetFolder, directoryExists, backupDirectory, openCsaDest,
 } from "./folders.js";
@@ -45,6 +45,7 @@ const state = {
   claimTemplate: null,
   otTemplate: null,
   folders: { job: null, csa: null, claim: null, ot: null },
+  csaFiles: [],
   preview: null,
   manuals: [],
   claimBusy: false,
@@ -461,7 +462,7 @@ function askCsaFiles(syncedCount) {
     showPopup("Đồng bộ CSA", `
       <div class="stack">
         <label class="field">Đường dẫn CSA gốc <input id="csa-path" class="w-path" value="${escapeHtml(savedCsaPath())}"></label>
-        <p class="note">Bấm Chọn CSA gốc, dán đường dẫn trên vào ô Folder của hộp chọn. App copy report mới sang thư mục CSA đồng bộ rồi quét.</p>
+        <p class="note">Bấm Chọn CSA gốc, dán đường dẫn trên vào ô Folder của hộp chọn. App chỉ đồng bộ và quét report sau ngày claim cuối.</p>
         <p id="csa-path-error" class="skip"></p>
         <div class="row"><button id="csa-confirm" class="btn-run" type="button">Chọn CSA gốc và quét</button>${reuse}</div>
       </div>`);
@@ -508,16 +509,16 @@ function chooseCsaSource() {
 }
 
 async function syncCsaFiles(files, destRoot, onProgress) {
-  const pdfs = files.filter((file) => file.name.toLowerCase().endsWith(".pdf"));
+  const pdfs = files;
   let copied = 0;
   for (let index = 0; index < pdfs.length; index += 1) {
     const file = pdfs[index];
     onProgress("Đang đồng bộ report " + (index + 1) + "/" + pdfs.length + ": " + file.name);
     await paintSoon();
-    const parts = String(file.webkitRelativePath || file.name).split("/").filter(Boolean);
+    const parts = csaRelativePath(file).split("/");
     const name = parts.pop();
     let dir = destRoot;
-    for (const part of parts.slice(1)) dir = await getDirectory(dir, part, true);
+    for (const part of parts) dir = await getDirectory(dir, part, true);
     let destModified = null;
     try {
       const existing = await (await dir.getFileHandle(name, { create: false })).getFile();
@@ -555,7 +556,13 @@ async function scanClaim() {
     logClaim("Thiếu hoặc sai ngày claim cuối / setting.");
     return;
   }
-  const sourceFiles = await askCsaFiles((await walkPdfs(state.folders.csa)).length);
+  let synced = [];
+  let sourceFiles = state.csaFiles;
+  state.csaFiles = [];
+  if (!sourceFiles.length) {
+    synced = await walkPdfs(state.folders.csa);
+    sourceFiles = await askCsaFiles(synced.length);
+  }
   if (!sourceFiles) {
     setStatus("claim-status", "Chưa chọn thư mục CSA gốc.", "bad");
     logClaim("Chưa chọn thư mục CSA gốc.");
@@ -563,10 +570,16 @@ async function scanClaim() {
   }
   setClaimBusy(true);
   try {
-    await syncCsaFiles(sourceFiles, state.folders.csa, (text) => setStatus("claim-status", text, "busy"));
-    const chosen = await walkPdfs(state.folders.csa);
     const location = normalizeLocation(state.settings.LOCATION);
     const cutoff = scanCutoffDate(scope, location, readDateValue("city-date"), readDateValue("province-date"));
+    if (sourceFiles.length) {
+      setStatus("claim-status", "Đang tìm report sau ngày " + formatClaimDate(cutoff) + "...", "busy");
+      await paintSoon();
+      await rememberCsaDates(Object.fromEntries(sourceFiles.map((file) => [csaRelativePath(file), file.lastModified])));
+      await syncCsaFiles(csaFilesToSync(sourceFiles, cutoff), state.folders.csa, (text) => setStatus("claim-status", text, "busy"));
+      synced = await walkPdfs(state.folders.csa);
+    }
+    const chosen = withSourceDates(synced, await readCsaDates());
     const candidates = chosen.filter((item) => isCandidatePdf(item.name) && shouldReadClaimPdf(item.created, cutoff));
     const pdfs = [];
     for (let index = 0; index < candidates.length; index += 1) {
@@ -596,7 +609,7 @@ async function scanClaim() {
     state.manuals = [];
     renderPreview();
     const lines = [...result.logs];
-    if (!pdfs.length) lines.push("Thư mục CSA không có PDF hợp lệ.");
+    if (!pdfs.length) lines.push("Không có report nào sau ngày " + formatClaimDate(cutoff) + ".");
     logClaim(lines.join("\n") || "Không có dữ liệu mới.");
     const taken = Object.values(result.groups).reduce((sum, meta) => sum + meta.rows.length, 0);
     setStatus("claim-status", "Xong. Lấy " + taken + " dòng, loại " + result.skips.length + " report.", "ok");
@@ -961,7 +974,7 @@ function openSettings() {
     draft.csaFiles = count ? files : [];
     if (count && !$("set-csa-source").value.trim()) $("set-csa-source").value = name;
     $("csa-source-status").textContent = count
-      ? "Đã chọn " + name + ": " + count + " report. Bấm Lưu để đồng bộ."
+      ? "Đã chọn " + name + ": " + count + " report. Report được đồng bộ khi bấm Chạy."
       : "Thư mục " + name + " không có report PDF.";
   };
   $("clear-settings").onclick = async () => {
@@ -975,6 +988,7 @@ function openSettings() {
       await forgetFolder("claim");
       await forgetFolder("csa");
       await forgetFolder("ot");
+      await forgetFolder("csa-dates");
       state.settings = blank;
       state.claimTemplate = null;
       state.otTemplate = null;
@@ -982,6 +996,7 @@ function openSettings() {
       state.folders.claim = null;
       state.folders.csa = null;
       state.folders.ot = null;
+      state.csaFiles = [];
       state.settingsDirty = false;
       paintFolderStatus();
       paintOtIdentity();
@@ -1051,7 +1066,6 @@ function settingsProblem(next, draft) {
   if (!next.SOURCE_DIR) return "Nhập tên tài khoản Windows hoặc chọn đường dẫn CSA gốc.";
   if (!next.OUTPUT_DIR) return "Chọn đường dẫn lưu file xuất.";
   if (!draft.job && next.OUTPUT_DIR !== savedJobPath()) return "Bấm Chọn nơi lưu để app được phép ghi vào thư mục.";
-  if (!draft.job && draft.csaFiles.length) return "Bấm Chọn nơi lưu trước khi đồng bộ CSA.";
   if (draft.job && folderLeafName(next.OUTPUT_DIR).toLowerCase() !== draft.job.name.toLowerCase()) {
     return "Đường dẫn lưu phải kết thúc bằng thư mục đã chọn: " + draft.job.name + ".";
   }
@@ -1088,14 +1102,7 @@ async function saveSettingsDraft(draft, onProgress) {
   state.otTemplate = draft.otTemplate || state.otTemplate;
   paintFolderStatus();
   paintOtIdentity();
-  if (draft.csaFiles.length) {
-    try {
-      const result = await syncCsaFiles(draft.csaFiles, state.folders.csa, onProgress);
-      setStatus("claim-status", "Đã đồng bộ " + result.copied + " report mới trong " + result.total + " report CSA.", "ok");
-    } catch {
-      return "Đã lưu cấu hình nhưng chưa copy hết report CSA. Bấm Lưu để thử lại.";
-    }
-  }
+  if (draft.csaFiles.length) state.csaFiles = draft.csaFiles;
   return "";
 }
 
@@ -1640,7 +1647,7 @@ function bind() {
     <ol>
       <li>Đăng ký hoặc đăng nhập bằng tên và mật khẩu. Mỗi lần mở lại trang hoặc refresh phải đăng nhập lại.</li>
       <li>Mở Cấu hình. Nhập tên tài khoản Windows để có đường dẫn CSA gốc, bấm Chọn CSA gốc rồi dán đường dẫn đó vào ô Folder. Bấm Chọn nơi lưu để chọn thư mục lưu file xuất. App hiện ba đường dẫn chứa report, CSA đồng bộ và OT, sửa được nhưng phải nằm trong nơi lưu. Chọn Template Claim và Template OT để app tự điền thông tin, hoặc điền tay. Bấm Lưu ở đầu hoặc cuối trang. Nút Xóa setting xóa cấu hình của tài khoản đang đăng nhập, lịch sử vẫn giữ.</li>
-      <li>Tab Claim công tác: bấm Lấy ngày để đọc ngày claim cuối. Không có ngày cũ thì app chọn ngày đầu tháng này, hoặc đầu tháng trước nếu hôm nay trước ngày 5. Bấm Chạy, chọn CSA gốc để đồng bộ report mới, hoặc quét bản đã đồng bộ. Xem trước rồi Xác nhận xuất. Nếu thư mục ngày đã có, app đổi tên thư mục cũ thành tên cũ_backup ngày xuất.</li>
+      <li>Tab Claim công tác: bấm Lấy ngày để đọc ngày claim cuối. Không có ngày cũ thì app chọn ngày đầu tháng này, hoặc đầu tháng trước nếu hôm nay trước ngày 5. Bấm Chạy, chọn CSA gốc để đồng bộ và quét report sau ngày claim cuối, hoặc quét bản đã đồng bộ. Xem trước rồi Xác nhận xuất. Nếu thư mục ngày đã có, app đổi tên thư mục cũ thành tên cũ_backup ngày xuất.</li>
       <li>Tab OT Claim: nhập ca, xem trước, xuất PDF.</li>
       <li>Khi xuất Job hoặc OT, nhập ngày dự kiến nhận. Tab Theo dõi xem Tổng chờ nhận, Quá hạn, Đã nhận. Bấm khoản để ghi đợt nhận.</li>
       <li>Trong lúc Chạy hoặc xuất, dòng trạng thái hiện đang làm gì. Xong thì hiện kết quả. File đã lưu vào thư mục thì hiện đường dẫn. Excel đã lưu có nút Xem. PDF đã lưu thì Xem và In từ file trong thư mục. Chỉ khi không ghi được thư mục mới bấm Tải.</li>
