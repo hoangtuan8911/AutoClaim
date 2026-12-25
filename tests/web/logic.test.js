@@ -473,6 +473,7 @@ describe("templates", () => {
     const requestBy = table.split("<w:tr ").find((row) => row.includes("Request by"));
     expect(requestBy.match(/<w:left w:val="\w+"/g)).toEqual(['<w:left w:val="nil"', '<w:left w:val="single"']);
     expect(requestBy.match(/<w:right w:val="\w+"/g)).toEqual(['<w:right w:val="single"', '<w:right w:val="nil"']);
+    expect(table.split("<w:tr ").pop().match(/<w:bottom w:val="\w+"/g)).toEqual(['<w:bottom w:val="nil"', '<w:bottom w:val="nil"']);
     const original = await docxPlainText(template);
     expect(original).toContain("Please replace blue text");
   });
