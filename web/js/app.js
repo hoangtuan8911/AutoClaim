@@ -454,15 +454,16 @@ function fillPreviewTable(id, rows, tag) {
   });
 }
 
-function askCsaFiles(syncedCount) {
+function askCsaFiles(syncedCount, datesKnown) {
   return new Promise((resolve) => {
-    const reuse = syncedCount
+    const canReuse = syncedCount && datesKnown;
+    const reuse = canReuse
       ? `<button id="csa-reuse" class="btn-accent" type="button">Quét bản đã đồng bộ (${syncedCount} report)</button>`
       : "";
     showPopup("Đồng bộ CSA", `
       <div class="stack">
         <label class="field">Đường dẫn CSA gốc <input id="csa-path" class="w-path" value="${escapeHtml(savedCsaPath())}"></label>
-        <p class="note">Bấm Chọn CSA gốc, dán đường dẫn trên vào ô Folder của hộp chọn. App chỉ đồng bộ và quét report sau ngày claim cuối.</p>
+        <p class="note">Bấm Chọn CSA gốc, dán đường dẫn trên vào ô Folder của hộp chọn. App chỉ đồng bộ và quét report sau ngày claim cuối.${syncedCount && !datesKnown ? " Các report copy trước đây chưa có ngày gốc, nên cần chọn CSA gốc một lần để app nhận lại ngày." : ""}</p>
         <p id="csa-path-error" class="skip"></p>
         <div class="row"><button id="csa-confirm" class="btn-run" type="button">Chọn CSA gốc và quét</button>${reuse}</div>
       </div>`);
@@ -472,7 +473,7 @@ function askCsaFiles(syncedCount) {
       hidePopup();
       resolve(files);
     };
-    if (syncedCount) $("csa-reuse").onclick = () => finish([]);
+    if (canReuse) $("csa-reuse").onclick = () => finish([]);
     $("csa-confirm").onclick = async () => {
       const path = $("csa-path").value.trim();
       const files = await chooseCsaSource();
@@ -561,7 +562,7 @@ async function scanClaim() {
   state.csaFiles = [];
   if (!sourceFiles.length) {
     synced = await walkPdfs(state.folders.csa);
-    sourceFiles = await askCsaFiles(synced.length);
+    sourceFiles = await askCsaFiles(synced.length, Object.keys(await readCsaDates()).length > 0);
   }
   if (!sourceFiles) {
     setStatus("claim-status", "Chưa chọn thư mục CSA gốc.", "bad");
