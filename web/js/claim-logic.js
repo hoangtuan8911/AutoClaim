@@ -115,11 +115,6 @@ export function fieldsFromClaimTemplate(staffText, codeText, accountText, bankTe
   };
 }
 
-export function employeeCodeForEnglishName(english) {
-  const key = String(english || "").split(/\s+/).filter(Boolean).join(" ").toLowerCase();
-  return key === "nick lai" ? "10029065" : null;
-}
-
 export function personalFieldsComplete(settings) {
   return ["STAFF_NAME_VI", "STAFF_NAME_EN", "EMP_CODE", "ACCOUNT", "BANK", "BRANCH"]
     .every((key) => String(settings?.[key] || "").trim());

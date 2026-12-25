@@ -7,7 +7,7 @@ import {
   folderLeafName, jobPathFromOutput, backupFolderName, fieldsFromClaimTemplate,
   looksLikeClaimFolder, csaSourcePath, isCsaDestPath,
   csaRelativePath, csaFilesToScan, serviceDateRecord, knownOldReport, relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate,
-  fieldProblems, todayStamp, minuteStamp, newerFolderNames, PDF_DATE_FORMATS, employeeCodeForEnglishName,
+  fieldProblems, todayStamp, minuteStamp, newerFolderNames, PDF_DATE_FORMATS,
 } from "./claim-logic.js";
 import {
   parseDate, parseClock, combine, calculate, batchFiles, buildReason, clockIssue,
@@ -980,10 +980,6 @@ function openSettings() {
     }
   };
   ["set-allowance", "set-overnight"].forEach((id) => bindMoneyInput($(id)));
-  $("set-en").onchange = () => {
-    const locked = employeeCodeForEnglishName($("set-en").value);
-    if (locked) $("set-emp").value = locked;
-  };
   const useClaimTemplate = async (file) => {
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (!(await workbookHasClaimSheet(bytes))) {

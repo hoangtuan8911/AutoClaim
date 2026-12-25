@@ -218,17 +218,6 @@ def setup_complete(conf, template_path):
     return Path(template_path).is_file()
 
 
-KNOWN_EMPLOYEE_CODES = {
-    "nick lai": "10029065",
-}
-
-
-def employee_code_for_english_name(english):
-    """Known English names map to a locked employee code. None if unknown."""
-    key = " ".join(str(english or "").split()).casefold()
-    return KNOWN_EMPLOYEE_CODES.get(key)
-
-
 def personal_fields_complete(staff_vi, staff_en, emp_code, account, bank, branch):
     values = (staff_vi, staff_en, emp_code, account, bank, branch)
     return all(str(item or "").strip() for item in values)

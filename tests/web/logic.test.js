@@ -187,10 +187,10 @@ describe("other costs", () => {
     expect(csaSourcePath("")).toBe("");
     expect(isCsaDestPath("D:\\Documents\\Claim\\Job\\CSA")).toBe(true);
     expect(isCsaDestPath("C:\\Users\\lai-10\\AppData\\Roaming\\Mettler Toledo\\DSM\\GeneratedDocuments\\ServiceAssignments")).toBe(false);
-    expect(fieldsFromClaimTemplate("Nhân viên/ Staff name:  Lại Hoàng Tuấn (Nick Lai)", "10029065", "Số Tài khoản/Account Number: 123", "Ngân hàng/Bank Name: VCB", "Chi nhánh/Branch: HCM")).toEqual({
+    expect(fieldsFromClaimTemplate("Nhân viên/ Staff name:  Lại Hoàng Tuấn (Nick Lai)", "10000000", "Số Tài khoản/Account Number: 123", "Ngân hàng/Bank Name: VCB", "Chi nhánh/Branch: HCM")).toEqual({
       STAFF_NAME_VI: "Lại Hoàng Tuấn",
       STAFF_NAME_EN: "Nick Lai",
-      EMP_CODE: "10029065",
+      EMP_CODE: "10000000",
       ACCOUNT: "123",
       BANK: "VCB",
       BRANCH: "HCM",
