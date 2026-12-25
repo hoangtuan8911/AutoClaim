@@ -32,8 +32,8 @@ export const SETTING_KEYS = [
 export function defaultSettings() {
   return {
     LOCATION: "",
-    SOURCE_DIR: "C:\\Users\\lai-10\\AppData\\Roaming\\Mettler Toledo\\DSM\\GeneratedDocuments\\ServiceAssignments",
-    OUTPUT_DIR: "D:\\Documents\\Claim\\Job",
+    SOURCE_DIR: "",
+    OUTPUT_DIR: "",
     ALLOWANCE: DEFAULT_ALLOWANCE,
     OVERNIGHT: DEFAULT_OVERNIGHT,
     SETUP_DONE: "",
@@ -528,7 +528,7 @@ export const DEFAULT_JOB_PATH = "D:\\Documents\\Claim\\Job";
 
 export function jobPathFromOutput(path) {
   const saved = String(path || "").trim();
-  return saved.includes("\\") || saved.includes("/") ? saved : DEFAULT_JOB_PATH;
+  return saved.includes("\\") || saved.includes("/") ? saved : "";
 }
 
 export function backupFolderName(folderName, dayStamp, existingNames) {
