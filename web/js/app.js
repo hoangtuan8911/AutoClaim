@@ -21,14 +21,14 @@ import {
   needsMore, isOverdue, waitingTotals, viewItems, closeNote, REASONS,
 } from "./track-logic.js";
 import { watchAuth, registerAccount, loginAccount, logoutAccount, clearRestoredSession } from "./auth.js";
-import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, saveTemplate, clearTemplate, saveTracking } from "./store.js";
+import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, clearTemplate, saveTracking } from "./store.js";
 import {
   supportsFolders, pickFolder, pickFiles, rememberFolder, readServiceDates, rememberServiceDates, restoreFolder, getNestedDirectory, ensurePermission,
   findClaimDates, getDirectory, writeFile, fileExists, removeDirectory, downloadBytes, listChildNames, readSavedFile,
   forgetFolder, directoryExists, backupDirectory,
 } from "./folders.js";
 import { extractPdfText, buildReportPdf } from "./claim-pdf.js";
-import { fillClaimWorkbook, workbookHasClaimSheet, claimAmountColumns, claimSheetValue } from "./claim-xlsx.js";
+import { fillClaimWorkbook, CLAIM_ROW_LIMIT, workbookHasClaimSheet, claimAmountColumns, claimSheetValue } from "./claim-xlsx.js";
 import { fillOtDocx, otTemplateIssue, readOtTemplateFields } from "./ot-docx.js";
 import { convertDocxToPdf, pdfLooksValid } from "./ot-pdf.js";
 
@@ -42,8 +42,6 @@ const state = {
   tracking: [],
   trackingError: "",
   popupDone: null,
-  claimTemplate: null,
-  otTemplate: null,
   folders: { job: null, claim: null, ot: null },
   csaFiles: [],
   csaFresh: false,
@@ -234,36 +232,10 @@ function renderResult(boxId, files) {
   };
 }
 
-function bytesToBase64(bytes) {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
-function base64ToBytes(text) {
-  const binary = atob(text);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
-  return out;
-}
-
 async function fetchBytes(path) {
   const res = await fetch(path);
   if (!res.ok) throw new Error("Không tải được " + path);
   return new Uint8Array(await res.arrayBuffer());
-}
-
-async function currentClaimTemplate() {
-  if (state.claimTemplate?.base64) return base64ToBytes(state.claimTemplate.base64);
-  return fetchBytes("templates/Template_Claim.xlsx");
-}
-
-async function currentOtTemplate() {
-  if (state.otTemplate?.base64) return base64ToBytes(state.otTemplate.base64);
-  return fetchBytes("templates/OT Form.docx");
 }
 
 function toIsoDate(text) {
@@ -599,8 +571,13 @@ async function exportClaim() {
   if (!expectedDate) return;
   if (state.folders.job) await bindJob(state.folders.job, true);
   const groups = rowsForExport(state.preview.groups, state.manuals);
+  const tooLong = Object.entries(groups).find(([, meta]) => meta.rows.length > CLAIM_ROW_LIMIT);
+  if (tooLong) {
+    setStatus("claim-status", tooLong[0] + " có " + tooLong[1].rows.length + " dòng, mẫu claim chỉ chứa " + CLAIM_ROW_LIMIT + " dòng. Chưa xuất.", "bad");
+    return;
+  }
   const allowance = parseAllowance(state.settings.ALLOWANCE);
-  const template = await currentClaimTemplate();
+  const template = await fetchBytes("templates/Template_Claim.xlsx");
   const canWrite = state.folders.claim && await ensurePermission(state.folders.claim, true);
   const mode = chooseSaveMode(Boolean(canWrite));
   const stamp = todayStamp();
@@ -718,10 +695,6 @@ async function exportClaim() {
   if (!ok) logClaim(($("claim-log").textContent || "") + "\nChưa lưu được khoản theo dõi.");
 }
 
-function templateName(template) {
-  return template ? "Đang dùng: " + escapeHtml(template.name || "bản riêng") : "Đang dùng mẫu mặc định";
-}
-
 function settingsFormHtml() {
   const s = state.settings;
   const paths = savePaths(s);
@@ -759,13 +732,13 @@ function settingsFormHtml() {
         <strong>Template</strong>
         <div class="row">
           <button type="button" class="btn-accent" id="set-claim-tpl">Chọn Template Claim</button>
-          <span id="claim-tpl-status" class="note">${templateName(state.claimTemplate)}</span>
+          <span id="claim-tpl-status" class="note"></span>
         </div>
         <div class="row">
           <button type="button" class="btn-accent" id="set-ot-tpl">Chọn Template OT</button>
-          <span id="ot-tpl-status" class="note">${templateName(state.otTemplate)}</span>
+          <span id="ot-tpl-status" class="note"></span>
         </div>
-        <p class="note">Bấm nút để chọn, hoặc kéo thả file vào khung này (file nằm trong AppData thì phải kéo thả). App đọc file và điền các ô bên dưới. Cũng có thể điền tay.</p>
+        <p class="note">Bấm nút để chọn, hoặc kéo thả file vào khung này (file nằm trong AppData thì phải kéo thả). App chỉ đọc thông tin trong file để điền các ô bên dưới, file xuất luôn theo mẫu chuẩn của app. Cũng có thể điền tay.</p>
       </div>
       <label class="field">Tên tiếng Việt <input id="set-vi" class="w-text" value="${escapeHtml(s.STAFF_NAME_VI)}"></label>
       <label class="field">Tên tiếng Anh <input id="set-en" class="w-text" value="${escapeHtml(s.STAFF_NAME_EN)}"></label>
@@ -876,7 +849,7 @@ function fillFromTemplate(statusId, name, fields, inputs) {
 }
 
 function openSettings() {
-  const draft = { job: state.folders.job, jobPicked: false, csaFiles: [], claimTemplate: null, otTemplate: null };
+  const draft = { job: state.folders.job, jobPicked: false, csaFiles: [] };
   let shownRoot = savedJobPath();
   const pathInputs = ["set-report-dir", "set-ot-dir"];
   const showRoot = (root) => {
@@ -950,8 +923,6 @@ function openSettings() {
       await forgetFolder("csa-dates");
       await forgetFolder("csa-service-dates");
       state.settings = blank;
-      state.claimTemplate = null;
-      state.otTemplate = null;
       state.folders.job = null;
       state.folders.claim = null;
       state.folders.ot = null;
@@ -976,7 +947,6 @@ function openSettings() {
       $("claim-tpl-status").textContent = file.name + ": không có sheet MTVN-Period expenses, chưa dùng file này.";
       return;
     }
-    draft.claimTemplate = { name: file.name, base64: bytesToBase64(bytes) };
     const cells = [[4, 1], [4, 4], [6, 1], [7, 1], [8, 1]];
     const fields = fieldsFromClaimTemplate(...await Promise.all(cells.map(([row, col]) => claimSheetValue(bytes, row, col))));
     fillFromTemplate("claim-tpl-status", file.name, fields, {
@@ -991,7 +961,6 @@ function openSettings() {
       $("ot-tpl-status").textContent = file.name + ": " + issue;
       return;
     }
-    draft.otTemplate = { name: file.name, base64: bytesToBase64(bytes) };
     fillFromTemplate("ot-tpl-status", file.name, await readOtTemplateFields(bytes), {
       OT_REQUEST_BY: "set-ot-by", OT_POSITION: "set-ot-pos", OT_DEPARTMENT: "set-ot-dep", OT_MANAGER: "set-ot-mgr",
     });
@@ -1061,16 +1030,12 @@ async function saveSettingsDraft(draft, onProgress) {
   }
   try {
     await saveSettings(state.user.uid, next);
-    if (draft.claimTemplate) await saveTemplate(state.user.uid, "claim", draft.claimTemplate);
-    if (draft.otTemplate) await saveTemplate(state.user.uid, "ot", draft.otTemplate);
     if (draft.jobPicked) await rememberFolder("job", draft.job);
   } catch {
     state.folders = previous;
     return "Chưa lưu được. Kiểm tra mạng rồi bấm Lưu lại.";
   }
   state.settings = next;
-  state.claimTemplate = draft.claimTemplate || state.claimTemplate;
-  state.otTemplate = draft.otTemplate || state.otTemplate;
   paintFolderStatus();
   paintOtIdentity();
   if (draft.csaFiles.length) {
@@ -1223,7 +1188,7 @@ async function exportOt(printAfter, forms) {
   const expectedDate = await askExpectedDate();
   if (!expectedDate) return;
   if (state.folders.job) await bindJob(state.folders.job, true);
-  const template = await currentOtTemplate();
+  const template = await fetchBytes("templates/OT Form.docx");
   const issue = await otTemplateIssue(template);
   if (issue) {
     setStatus("ot-status", issue, "bad");
@@ -1322,8 +1287,6 @@ async function enterApp(user) {
   state.otHistory = data.otHistory;
   state.tracking = data.tracking;
   state.trackingError = data.trackingError || "";
-  state.claimTemplate = data.claimTemplate;
-  state.otTemplate = data.otTemplate;
   state.csaFiles = [];
   state.csaFresh = false;
   state.folders.job = await restoreFolder("job");
@@ -1620,7 +1583,7 @@ function bind() {
   $("btn-help").onclick = () => showPopup("Hướng dẫn", `
     <ol>
       <li>Đăng ký hoặc đăng nhập bằng tên và mật khẩu. Mỗi lần mở lại trang hoặc refresh phải đăng nhập lại.</li>
-      <li>Mở Cấu hình. Nhập tên tài khoản Windows để có đường dẫn CSA gốc, bấm Chọn CSA gốc rồi Ctrl+V vào ô Folder (app đã copy sẵn đường dẫn). Bấm Chọn nơi lưu để chọn thư mục lưu file xuất. App hiện hai đường dẫn chứa report và OT, sửa được nhưng phải nằm trong nơi lưu. Chọn Template Claim và Template OT để app tự điền thông tin, hoặc điền tay. Bấm Lưu ở đầu hoặc cuối trang. Nút Xóa setting xóa cấu hình của tài khoản đang đăng nhập, lịch sử vẫn giữ.</li>
+      <li>Mở Cấu hình. Nhập tên tài khoản Windows để có đường dẫn CSA gốc, bấm Chọn CSA gốc rồi Ctrl+V vào ô Folder (app đã copy sẵn đường dẫn). Bấm Chọn nơi lưu để chọn thư mục lưu file xuất. App hiện hai đường dẫn chứa report và OT, sửa được nhưng phải nằm trong nơi lưu. Chọn Template Claim và Template OT để app đọc thông tin và tự điền, hoặc điền tay. File xuất luôn theo mẫu chuẩn của app. Bấm Lưu ở đầu hoặc cuối trang. Nút Xóa setting xóa cấu hình của tài khoản đang đăng nhập, lịch sử vẫn giữ.</li>
       <li>Tab Claim công tác: bấm Lấy ngày để đọc ngày claim cuối. Không có ngày cũ thì app chọn ngày đầu tháng này, hoặc đầu tháng trước nếu hôm nay trước ngày 5. Bấm Chạy, chọn CSA gốc, app đọc report sau ngày claim cuối. Bấm Chạy lại khi chưa tải lại trang thì có thể quét lại thư mục vừa chọn. Xem trước rồi Xác nhận xuất. Nếu thư mục ngày đã có, app đổi tên thư mục cũ thành tên cũ_backup ngày xuất.</li>
       <li>Tab OT Claim: nhập ca, xem trước, xuất PDF.</li>
       <li>Khi xuất Job hoặc OT, nhập ngày dự kiến nhận. Tab Theo dõi xem Tổng chờ nhận, Quá hạn, Đã nhận. Bấm khoản để ghi đợt nhận.</li>
