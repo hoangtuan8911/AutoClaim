@@ -32,7 +32,7 @@ header img { width: 42px; height: 42px; object-fit: contain; background: #fff; b
 header h1 { margin: 0; font-size: 22px; }
 header .sub { color: #bdc3c7; font-size: 13px; }
 header .spacer { flex: 1; }
-button, .file-btn {
+button {
   border: 0;
   border-radius: 6px;
   padding: 7px 12px;
