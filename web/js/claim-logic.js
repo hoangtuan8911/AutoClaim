@@ -21,7 +21,7 @@ const EN_MONTHS = {
 };
 
 export const SETTING_KEYS = [
-  "LOCATION", "SOURCE_DIR", "OUTPUT_DIR", "ALLOWANCE", "OVERNIGHT",
+  "LOCATION", "SOURCE_DIR", "OUTPUT_DIR", "CSA_DIR", "WIN_USER", "ALLOWANCE", "OVERNIGHT",
   "SETUP_DONE", "STAFF_NAME", "STAFF_NAME_VI", "STAFF_NAME_EN",
   "EMP_CODE", "ACCOUNT", "BANK", "BRANCH", "PDF_DATE_FORMAT",
   "OT_REQUEST_BY", "OT_POSITION", "OT_DEPARTMENT", "OT_MANAGER",
@@ -34,6 +34,8 @@ export function defaultSettings() {
     LOCATION: "",
     SOURCE_DIR: "",
     OUTPUT_DIR: "",
+    CSA_DIR: "",
+    WIN_USER: "",
     ALLOWANCE: DEFAULT_ALLOWANCE,
     OVERNIGHT: DEFAULT_OVERNIGHT,
     SETUP_DONE: "",
@@ -542,6 +544,41 @@ export const DEFAULT_JOB_PATH = "D:\\Documents\\Claim\\Job";
 export function jobPathFromOutput(path) {
   const saved = String(path || "").trim();
   return saved.includes("\\") || saved.includes("/") ? saved : "";
+}
+
+export function looksLikeClaimFolder(folderName, childNames) {
+  const name = String(folderName || "").trim().toLowerCase();
+  const names = childNames || [];
+  return name === "claim_form" || names.includes("HCM") || names.includes("TINH");
+}
+
+export function reportSavePath(savePath) {
+  const root = String(savePath || "").trim().replace(/[\\/]+$/, "");
+  if (!root) return "";
+  if (folderLeafName(root).toLowerCase() === "claim_form") return root;
+  return root + "\\Claim_form";
+}
+
+export function otSavePath(savePath) {
+  const root = String(savePath || "").trim().replace(/[\\/]+$/, "");
+  return root ? root + "\\OT" : "";
+}
+
+export function csaSavePath(savePath, destName) {
+  const root = String(savePath || "").trim().replace(/[\\/]+$/, "");
+  const name = String(destName || "CSA").trim() || "CSA";
+  return root ? root + "\\" + name : "";
+}
+
+export function csaSourcePath(winUser) {
+  const user = String(winUser || "").trim();
+  if (!user) return "";
+  return "C:\\Users\\" + user + "\\AppData\\Roaming\\Mettler Toledo\\DSM\\GeneratedDocuments\\ServiceAssignments";
+}
+
+export function isCsaDestPath(path) {
+  const leaf = folderLeafName(path).toLowerCase();
+  return leaf === "csa" || leaf === "csa_sync";
 }
 
 export function backupFolderName(folderName, dayStamp, existingNames) {

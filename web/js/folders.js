@@ -137,6 +137,36 @@ export async function directoryExists(parent, name) {
   }
 }
 
+async function openReadableDirectory(parent, name, create) {
+  const dir = await parent.getDirectoryHandle(name, { create: Boolean(create) });
+  const iterator = dir.entries();
+  await iterator.next();
+  return dir;
+}
+
+export async function openCsaDest(parent, create) {
+  if (!parent) return null;
+  try {
+    return await openReadableDirectory(parent, "CSA", false);
+  } catch {
+    /* missing or not readable, including a junction the browser cannot open */
+  }
+  const csaExists = await directoryExists(parent, "CSA");
+  if (!csaExists && create) {
+    try {
+      return await openReadableDirectory(parent, "CSA", true);
+    } catch {
+      /* create failed */
+    }
+  }
+  try {
+    return await openReadableDirectory(parent, "CSA_sync", Boolean(create));
+  } catch {
+    if (!create) return null;
+  }
+  return parent.getDirectoryHandle("CSA_sync", { create: true });
+}
+
 async function copyDirectory(source, dest) {
   for await (const [name, handle] of source.entries()) {
     if (handle.kind === "directory") {
