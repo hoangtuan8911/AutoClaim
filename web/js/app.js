@@ -4,7 +4,7 @@ import {
   isCandidatePdf, scanCutoffDate, shouldReadClaimPdf, previewGroups, rowsForExport, sortClaimRows, chooseSaveMode, rememberClaimExport,
   manualAmountTotal, previewRowsForTag, MANUAL_COST_TYPES, manualCostType,
   manualInvoiceText, manualRowEmpty, manualRowProblems, manualTypeIdFromAmounts, claimExcelName, claimPdfName,
-  folderLeafName, csaLinkPath, csaLinkBat,
+  folderLeafName, jobPathFromOutput, shouldCopyPdf,
   fieldProblems, todayStamp, newerFolderNames, PDF_DATE_FORMATS, employeeCodeForEnglishName,
 } from "./claim-logic.js";
 import {
@@ -41,7 +41,7 @@ const state = {
   popupDone: null,
   claimTemplate: null,
   otTemplate: null,
-  folders: { csa: null, claim: null, ot: null },
+  folders: { job: null, csa: null, claim: null, ot: null },
   preview: null,
   manuals: [],
   claimBusy: false,
@@ -290,12 +290,25 @@ function savedCsaPath() {
   return DEFAULT_CSA_PATH;
 }
 
-const DEFAULT_CLAIM_PATH = "D:\\Documents\\Claim\\Job\\Claim_form";
+function savedJobPath() {
+  return jobPathFromOutput(state.settings.OUTPUT_DIR);
+}
 
-function savedClaimPath() {
-  const saved = String(state.settings.OUTPUT_DIR || "").trim();
-  if (saved.includes("\\") || saved.includes("/")) return saved;
-  return DEFAULT_CLAIM_PATH;
+function jobReady() {
+  const expected = folderLeafName(savedJobPath());
+  return Boolean(state.folders.job && expected && state.folders.job.name.toLowerCase() === expected.toLowerCase());
+}
+
+async function bindJob(handle, create) {
+  state.folders.job = handle;
+  if (!(await ensurePermission(handle, true))) {
+    state.folders.claim = null;
+    state.folders.csa = null;
+    return false;
+  }
+  state.folders.claim = await getDirectory(handle, "Claim_form", create);
+  state.folders.csa = await getDirectory(handle, "CSA", create);
+  return true;
 }
 
 async function saveCsaPath(path) {
@@ -337,7 +350,8 @@ function paintFolderStatus() {
   const csa = savedCsaPath();
   const names = [
     "CSA: " + (csa || "chưa chọn"),
-    "Lưu claim: " + (state.folders.claim ? state.folders.claim.name : "chưa chọn, sẽ tải file về máy"),
+    "Job: " + (jobReady() ? state.folders.job.name : "chưa chọn"),
+    "Lưu claim: " + (jobReady() && state.folders.claim ? state.folders.claim.name : "chưa chọn, sẽ tải file về máy"),
     "Lưu OT: " + (state.folders.ot ? state.folders.ot.name : "chưa chọn, sẽ tải file về máy"),
   ];
   $("folder-status").textContent = names.join(" · ");
@@ -425,7 +439,7 @@ function confirmCsaScan() {
     showPopup("Xác nhận thư mục CSA", `
       <div class="stack">
         <label class="field">Đường dẫn CSA <input id="csa-path" class="w-path" value="${escapeHtml(savedCsaPath())}"></label>
-        <p class="note">Sửa đường dẫn nếu chưa đúng. Sau khi xác nhận, app đọc thư mục liên kết CSA cạnh thư mục claim. Nếu chưa có liên kết, chạy file Tao_CSA.bat trong thư mục claim một lần.</p>
+        <p class="note">Sửa đường dẫn nếu chưa đúng. Sau khi xác nhận, chọn lại thư mục CSA gốc. App copy PDF sang Job\\CSA rồi quét bản copy đó.</p>
         <p id="csa-path-error" class="skip"></p>
         <button id="csa-confirm" class="btn-run" type="button">Xác nhận quét</button>
       </div>`);
@@ -449,33 +463,46 @@ function confirmCsaScan() {
   });
 }
 
-async function writeCsaBat() {
-  if (!state.folders.claim) return false;
-  if (!(await ensurePermission(state.folders.claim, true))) return false;
-  const bat = csaLinkBat(savedClaimPath(), savedCsaPath());
-  if (!bat) return false;
-  await writeFile(state.folders.claim, "Tao_CSA.bat", new TextEncoder().encode(bat));
-  return true;
+function chooseCsaSource() {
+  return new Promise((resolve) => {
+    const input = $("csa-picker");
+    input.value = "";
+    const finish = (files) => {
+      input.removeEventListener("change", onChange);
+      input.removeEventListener("cancel", onCancel);
+      resolve(files);
+    };
+    const onChange = () => finish([...(input.files || [])]);
+    const onCancel = () => finish([]);
+    input.addEventListener("change", onChange);
+    input.addEventListener("cancel", onCancel);
+    input.click();
+  });
 }
 
-async function readyCsaLink() {
-  let handle = state.folders.csa || await restoreFolder("csa");
-  if (handle && handle.name === "CSA" && await ensurePermission(handle, false)) {
-    state.folders.csa = handle;
-    return handle;
+async function syncCsaFiles(files, destRoot) {
+  const pdfs = files.filter((file) => file.name.toLowerCase().endsWith(".pdf"));
+  let copied = 0;
+  for (let index = 0; index < pdfs.length; index += 1) {
+    const file = pdfs[index];
+    setStatus("claim-status", "Đang đồng bộ report " + (index + 1) + "/" + pdfs.length + ": " + file.name, "busy");
+    await paintSoon();
+    const parts = String(file.webkitRelativePath || file.name).split("/").filter(Boolean);
+    const name = parts.pop();
+    let dir = destRoot;
+    for (const part of parts.slice(1)) dir = await getDirectory(dir, part, true);
+    let destModified = null;
+    try {
+      const existing = await (await dir.getFileHandle(name, { create: false })).getFile();
+      destModified = existing.lastModified;
+    } catch {
+      destModified = null;
+    }
+    if (!shouldCopyPdf(file.lastModified, destModified)) continue;
+    await writeFile(dir, name, new Uint8Array(await file.arrayBuffer()));
+    copied += 1;
   }
-  alert("Chọn thư mục liên kết " + csaLinkPath(savedClaimPath()) + ". Nếu chưa có thư mục này, chạy file Tao_CSA.bat trong thư mục claim trước.");
-  try {
-    handle = await pickFolder("csa");
-  } catch {
-    return null;
-  }
-  if (!handle || handle.name !== "CSA") {
-    alert("Thư mục vừa chọn không phải thư mục liên kết CSA.");
-    return null;
-  }
-  state.folders.csa = handle;
-  return handle;
+  return { copied, total: pdfs.length };
 }
 
 async function scanClaim() {
@@ -484,20 +511,32 @@ async function scanClaim() {
     openSettings();
     return;
   }
+  if (!jobReady() || !(await bindJob(state.folders.job, true))) {
+    setStatus("claim-status", "Chọn thư mục Job trong Cấu hình.", "bad");
+    logClaim("Chọn thư mục Job trong Cấu hình.");
+    return;
+  }
   const csaPath = await confirmCsaScan();
   if (!csaPath) return;
-  if (!csaLinkPath(savedClaimPath())) {
-    setStatus("claim-status", "Nhập đường dẫn thư mục lưu claim.", "bad");
-    logClaim("Nhập đường dẫn thư mục lưu claim.");
+  const sourceFiles = await chooseCsaSource();
+  if (!sourceFiles.length) {
+    setStatus("claim-status", "Chưa chọn thư mục CSA gốc.", "bad");
+    logClaim("Chưa chọn thư mục CSA gốc.");
     return;
   }
-  const link = await readyCsaLink();
-  if (!link) {
-    setStatus("claim-status", "Chưa chọn thư mục liên kết CSA.", "bad");
-    logClaim("Chưa chọn thư mục liên kết CSA.");
+  const sourceName = String(sourceFiles[0].webkitRelativePath || "").split("/")[0];
+  const expectedSource = csaFolderName(csaPath);
+  if (!sourceName || sourceName.toLowerCase() !== expectedSource.toLowerCase()) {
+    const message = "Thư mục vừa chọn là " + (sourceName || "?") + ", khác đường dẫn đã lưu: " + csaPath;
+    setStatus("claim-status", message, "bad");
+    logClaim(message);
     return;
   }
-  const chosen = await walkPdfs(link);
+  if (!sourceFiles.some((file) => file.name.toLowerCase().endsWith(".pdf"))) {
+    setStatus("claim-status", "Không có report để đồng bộ.", "bad");
+    logClaim("Không có report để đồng bộ.");
+    return;
+  }
   const scope = document.querySelector("input[name=scope]:checked").value;
   const problems = fieldProblems(state.settings, scope, readDateValue("city-date"), readDateValue("province-date"));
   if (problems.size) {
@@ -507,6 +546,8 @@ async function scanClaim() {
   }
   setClaimBusy(true);
   try {
+    await syncCsaFiles(sourceFiles, state.folders.csa);
+    const chosen = await walkPdfs(state.folders.csa);
     const location = normalizeLocation(state.settings.LOCATION);
     const cutoff = scanCutoffDate(scope, location, readDateValue("city-date"), readDateValue("province-date"));
     const candidates = chosen.filter((item) => isCandidatePdf(item.name) && shouldReadClaimPdf(item.created, cutoff));
@@ -569,11 +610,6 @@ async function exportClaim() {
   const template = await currentClaimTemplate();
   const canWrite = state.folders.claim && await ensurePermission(state.folders.claim, true);
   const mode = chooseSaveMode(Boolean(canWrite));
-  if (canWrite && !(state.folders.csa && state.folders.csa.name === "CSA")) {
-    if (await writeCsaBat()) {
-      alert("Chưa thấy thư mục liên kết CSA. Chạy file Tao_CSA.bat trong thư mục claim một lần, rồi bấm Chạy và chọn thư mục CSA.");
-    }
-  }
   const stamp = todayStamp();
   const saved = [];
   const files = [];
@@ -691,10 +727,10 @@ function settingsFormHtml() {
         <select id="set-location" class="w-short"><option value="">Chọn</option><option ${s.LOCATION === "HCM" ? "selected" : ""}>HCM</option><option ${s.LOCATION === "HN" ? "selected" : ""}>HN</option></select>
       </label>
       <label class="field">Đường dẫn CSA <input id="set-csa" class="w-path" value="${escapeHtml(savedCsaPath())}"></label>
-      <label class="field">Đường dẫn lưu claim <input id="set-claim-path" class="w-path" value="${escapeHtml(savedClaimPath())}"></label>
-      <p class="note">Lưu hai đường dẫn theo tài khoản. Liên kết CSA nằm cạnh thư mục claim, ví dụ D:\\Documents\\Claim\\Job\\CSA. Nếu chưa có, app tạo file Tao_CSA.bat trong thư mục claim để chạy một lần. Những lần Chạy sau đọc thư mục liên kết đó.</p>
+      <label class="field">Đường dẫn Job <input id="set-job-path" class="w-path" value="${escapeHtml(savedJobPath())}"></label>
+      <p class="note">Chọn thư mục Job. App tạo Claim_form và CSA trong đó nếu chưa có. Mỗi lần Chạy, chọn lại thư mục CSA gốc để copy PDF sang Job\\CSA. File claim lưu trong Job\\Claim_form.</p>
       <div class="row">
-        <button type="button" class="btn-accent" id="pick-claim">Chọn thư mục lưu claim</button>
+        <button type="button" class="btn-accent" id="pick-job">Chọn thư mục Job</button>
         <button type="button" class="btn-accent" id="pick-ot">Chọn thư mục lưu OT</button>
       </div>
       <label class="field">Tên tiếng Việt <input id="set-vi" class="w-text" value="${s.STAFF_NAME_VI || ""}"></label>
@@ -735,7 +771,7 @@ function readSettingsForm() {
   const next = { ...state.settings };
   next.LOCATION = $("set-location").value;
   next.SOURCE_DIR = $("set-csa").value.trim();
-  next.OUTPUT_DIR = $("set-claim-path").value.trim();
+  next.OUTPUT_DIR = $("set-job-path").value.trim();
   next.STAFF_NAME_VI = $("set-vi").value.trim();
   next.STAFF_NAME_EN = $("set-en").value.trim();
   next.EMP_CODE = $("set-emp").value.trim();
@@ -798,16 +834,18 @@ function bindHolidayBoard() {
 function openSettings() {
   showPopup("Cấu hình", settingsFormHtml());
   bindHolidayBoard();
-  $("pick-claim").onclick = async () => {
-    const handle = await pickFolder("claim");
-    const expected = folderLeafName(savedClaimPath());
+  $("pick-job").onclick = async () => {
+    const handle = await pickFolder("job");
+    const expected = folderLeafName(savedJobPath());
     if (expected && handle.name.toLowerCase() !== expected.toLowerCase()) {
-      alert("Thư mục vừa chọn là " + handle.name + ", khác đường dẫn lưu claim: " + savedClaimPath());
+      alert("Thư mục vừa chọn là " + handle.name + ", khác đường dẫn Job: " + savedJobPath());
       return;
     }
-    state.folders.claim = handle;
+    if (!(await bindJob(handle, true))) {
+      alert("Chưa ghi được thư mục Job.");
+      return;
+    }
     paintFolderStatus();
-    if (await writeCsaBat()) alert("Đã tạo Tao_CSA.bat trong thư mục claim. Chạy file này một lần nếu chưa có thư mục liên kết CSA.");
   };
   $("pick-ot").onclick = async () => { state.folders.ot = await pickFolder("ot"); paintFolderStatus(); };
   ["set-allowance", "set-overnight"].forEach((id) => bindMoneyInput($(id)));
@@ -857,7 +895,7 @@ function openSettings() {
       return;
     }
     if (!folderLeafName(next.OUTPUT_DIR)) {
-      alert("Nhập đường dẫn thư mục lưu claim.");
+      alert("Nhập đường dẫn thư mục Job.");
       return;
     }
     try {
@@ -1118,8 +1156,17 @@ async function enterApp(user) {
   state.trackingError = data.trackingError || "";
   state.claimTemplate = data.claimTemplate;
   state.otTemplate = data.otTemplate;
-  state.folders.csa = await restoreFolder("csa");
-  state.folders.claim = await restoreFolder("claim");
+  state.folders.job = await restoreFolder("job");
+  state.folders.claim = null;
+  state.folders.csa = null;
+  if (jobReady()) {
+    try {
+      await bindJob(state.folders.job, false);
+    } catch {
+      state.folders.claim = null;
+      state.folders.csa = null;
+    }
+  }
   state.folders.ot = await restoreFolder("ot");
   $("auth-screen").classList.add("hidden");
   $("app-screen").classList.remove("hidden");
@@ -1406,8 +1453,8 @@ function bind() {
   $("btn-help").onclick = () => showPopup("Hướng dẫn", `
     <ol>
       <li>Đăng ký hoặc đăng nhập bằng tên và mật khẩu. Mỗi lần mở lại trang hoặc refresh phải đăng nhập lại.</li>
-      <li>Mở Cấu hình, điền thông tin, lưu đường dẫn CSA, chọn thư mục lưu claim và OT.</li>
-      <li>Tab Claim công tác: chọn ngày claim cuối, bấm Chạy, kiểm tra đường dẫn CSA, bấm Xác nhận quét. App đọc thư mục liên kết CSA cạnh thư mục claim. Nếu chưa có liên kết, chạy Tao_CSA.bat một lần rồi chọn thư mục CSA. Xem trước, rồi Xác nhận xuất.</li>
+      <li>Mở Cấu hình, điền thông tin, lưu đường dẫn CSA và đường dẫn Job, chọn thư mục Job và thư mục lưu OT.</li>
+      <li>Tab Claim công tác: chọn ngày claim cuối, bấm Chạy, kiểm tra đường dẫn CSA, bấm Xác nhận quét, rồi chọn thư mục CSA gốc. App copy PDF sang Job\\CSA, quét bản copy, xem trước, rồi Xác nhận xuất. File claim lưu trong Job\\Claim_form.</li>
       <li>Tab OT Claim: nhập ca, xem trước, xuất PDF.</li>
       <li>Khi xuất Job hoặc OT, nhập ngày dự kiến nhận. Tab Theo dõi xem Tổng chờ nhận, Quá hạn, Đã nhận. Bấm khoản để ghi đợt nhận.</li>
       <li>Trong lúc Chạy hoặc xuất, dòng trạng thái hiện đang làm gì. Xong thì hiện kết quả. File đã lưu vào thư mục thì hiện đường dẫn. Excel đã lưu có nút Xem. PDF đã lưu thì Xem và In từ file trong thư mục. Chỉ khi không ghi được thư mục mới bấm Tải.</li>
@@ -1425,7 +1472,7 @@ function bind() {
   $("btn-export").onclick = exportClaim;
   $("btn-last-date").onclick = async () => {
     if (!state.folders.claim || !(await ensurePermission(state.folders.claim, false))) {
-      alert("Chưa chọn thư mục lưu claim hoặc mất quyền đọc.");
+      alert("Chưa chọn thư mục Job hoặc mất quyền đọc Claim_form.");
       return;
     }
     const location = normalizeLocation(state.settings.LOCATION) || "HCM";

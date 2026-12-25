@@ -33,7 +33,7 @@ export function defaultSettings() {
   return {
     LOCATION: "",
     SOURCE_DIR: "C:\\Users\\lai-10\\AppData\\Roaming\\Mettler Toledo\\DSM\\GeneratedDocuments\\ServiceAssignments",
-    OUTPUT_DIR: "D:\\Documents\\Claim\\Job\\Claim_form",
+    OUTPUT_DIR: "D:\\Documents\\Claim\\Job",
     ALLOWANCE: DEFAULT_ALLOWANCE,
     OVERNIGHT: DEFAULT_OVERNIGHT,
     SETUP_DONE: "",
@@ -522,6 +522,20 @@ export function parentFolderPath(path) {
   const clean = String(path || "").trim().replace(/[\\/]+$/, "");
   const cut = Math.max(clean.lastIndexOf("\\"), clean.lastIndexOf("/"));
   return cut > 0 ? clean.slice(0, cut) : "";
+}
+
+export const DEFAULT_JOB_PATH = "D:\\Documents\\Claim\\Job";
+
+export function jobPathFromOutput(path) {
+  const saved = String(path || "").trim();
+  const value = saved.includes("\\") || saved.includes("/") ? saved : DEFAULT_JOB_PATH;
+  if (folderLeafName(value).toLowerCase() === "claim_form") return parentFolderPath(value) || value;
+  return value;
+}
+
+export function shouldCopyPdf(sourceModified, destModified) {
+  if (destModified == null || Number.isNaN(Number(destModified))) return true;
+  return Number(sourceModified) > Number(destModified);
 }
 
 export function csaLinkPath(claimFolderPath) {
