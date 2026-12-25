@@ -49,7 +49,7 @@ export async function pickFolder() {
 }
 
 // Not <input type="file">: that shares one last-used folder with the CSA picker.
-// It cannot open files under AppData, so templates still use <input type="file">.
+// It cannot open files under AppData, so templates can also be dropped in.
 export async function pickFiles(id, description, accept, multiple = false) {
   try {
     const handles = await window.showOpenFilePicker({ id, multiple, types: [{ description, accept }] });
