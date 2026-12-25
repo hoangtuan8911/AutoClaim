@@ -68,6 +68,28 @@ export function loginEmail(login) {
   return normalizeLogin(login) + "@autoclaim.local";
 }
 
+// "." is not allowed in a database key.
+export function loginPath(login) {
+  return "autoclaim/logins/" + encodeURIComponent(normalizeLogin(login)).replace(/\./g, "%2E");
+}
+
+// Old accounts store only the uid. After a reset the login points to another sign-in email.
+export function loginRecord(saved, login) {
+  if (!saved) return null;
+  if (typeof saved === "string") return { uid: saved, email: loginEmail(login), gone: false };
+  return { uid: saved.uid || "", email: saved.email || loginEmail(login), gone: Boolean(saved.gone) };
+}
+
+export const ADMIN_LOGIN = "admin";
+export const RESET_PASSWORD = "12345678";
+
+export function newPasswordProblem(password, confirm) {
+  if (String(password || "").length < 8) return "Mật khẩu tối thiểu 8 ký tự.";
+  if (password === RESET_PASSWORD) return "Chọn mật khẩu khác " + RESET_PASSWORD + ".";
+  if (password !== confirm) return "Hai ô mật khẩu khác nhau.";
+  return "";
+}
+
 export function registerProblems(login, password, confirm) {
   const problems = [];
   if (!normalizeLogin(login)) problems.push("Nhập tên đăng nhập.");

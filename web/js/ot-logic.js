@@ -50,6 +50,15 @@ export function clockIssue(text, choices) {
   return "";
 }
 
+// "10" -> "10:00", "730" / "7h30" -> "07:30". Anything else stays as typed.
+export function tidyClock(text) {
+  const clean = String(text || "").trim();
+  const match = /^(\d{1,2})(?:\s*[:h.]\s*(\d{2})|(\d{2}))?$/i.exec(clean) || /^(\d{1,2})h$/i.exec(clean);
+  if (!match) return clean;
+  const parsed = parseClock(match[1] + ":" + (match[2] || match[3] || "00"));
+  return parsed ? formatClock(parsed) : clean;
+}
+
 export function parseDateList(text) {
   const found = [];
   const bad = [];

@@ -42,6 +42,14 @@ button {
   font: inherit;
 }
 button:disabled { opacity: 0.5; cursor: default; }
+.btn-icon { display: inline-flex; padding: 7px; }
+.btn-icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#who { font-weight: 600; max-width: 260px; overflow-wrap: anywhere; }
+.combo { position: relative; display: inline-flex; }
+.combo > button { padding: 0 8px; margin-left: 2px; background: var(--help); color: var(--ink); }
+.combo-list { position: absolute; top: 100%; left: 0; z-index: 5; width: 100%; max-height: 200px; overflow-y: auto; background: #fff; border: 1px solid #b8c2c8; border-radius: 6px; box-shadow: 0 6px 16px rgba(44, 62, 80, 0.2); }
+.combo-item { display: block; padding: 5px 10px; cursor: pointer; }
+.combo-item:hover, .combo-item.picked { background: var(--accent); color: #fff; }
 .btn-help { background: var(--help); color: var(--ink); }
 .btn-save { background: var(--save); color: #fff; }
 .btn-run { background: var(--good); color: #fff; font-weight: 700; }
@@ -56,17 +64,17 @@ main { padding: 12px; }
   margin-bottom: 10px;
 }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-label { font-size: 14px; }
-label.field {
+label, div.field { font-size: 14px; }
+label.field, div.field {
   display: grid;
   gap: 4px;
   width: max-content;
   max-width: 100%;
   justify-items: start;
 }
-label.field input,
-label.field select,
-label.field textarea {
+.field input,
+.field select,
+.field textarea {
   max-width: 100%;
 }
 input.w-date, label.field input.w-date { width: 11.5rem; }
