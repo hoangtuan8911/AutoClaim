@@ -69,6 +69,10 @@ export async function saveTemplate(uid, kind, fileRecord) {
   await writeJson("autoclaim/templates/" + uid + "/" + kind, fileRecord);
 }
 
+export async function clearTemplate(uid, kind) {
+  await set(ref(db(), "autoclaim/templates/" + uid + "/" + kind), null);
+}
+
 export async function saveTracking(uid, items) {
   await writeJson("autoclaim/tracking/" + uid, items);
 }

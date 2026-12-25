@@ -30,6 +30,16 @@ async function idbSet(key, value) {
   });
 }
 
+async function idbDelete(key) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, "readwrite");
+    tx.objectStore(STORE).delete(key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export function supportsFolders() {
   return typeof window.showDirectoryPicker === "function";
 }
@@ -111,6 +121,38 @@ export async function readSavedFile(rootHandle, parts, name) {
 }
 
 export async function removeDirectory(parent, name) {
+  await parent.removeEntry(name, { recursive: true });
+}
+
+export async function forgetFolder(kind) {
+  await idbDelete(kind);
+}
+
+export async function directoryExists(parent, name) {
+  try {
+    await parent.getDirectoryHandle(name, { create: false });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function copyDirectory(source, dest) {
+  for await (const [name, handle] of source.entries()) {
+    if (handle.kind === "directory") {
+      const child = await dest.getDirectoryHandle(name, { create: true });
+      await copyDirectory(handle, child);
+    } else {
+      const file = await handle.getFile();
+      await writeFile(dest, name, new Uint8Array(await file.arrayBuffer()));
+    }
+  }
+}
+
+export async function backupDirectory(parent, name, backupName) {
+  const source = await parent.getDirectoryHandle(name, { create: false });
+  const dest = await parent.getDirectoryHandle(backupName, { create: true });
+  await copyDirectory(source, dest);
   await parent.removeEntry(name, { recursive: true });
 }
 

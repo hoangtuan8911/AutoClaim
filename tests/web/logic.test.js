@@ -5,7 +5,7 @@ import {
   chooseSaveMode, rememberClaimExport, textFromPdfItems, sortClaimRows, previewGroups,
   rowsForExport, manualAmountTotal, previewRowsForTag,
   manualCostType, manualInvoiceText, manualRowEmpty, manualRowProblems, manualTypeIdFromAmounts, claimExcelName, claimPdfName,
-  csaLinkPath, csaLinkBat, jobPathFromOutput, shouldCopyPdf, defaultSettings,
+  csaLinkPath, csaLinkBat, jobPathFromOutput, shouldCopyPdf, defaultSettings, backupFolderName,
 } from "../../web/js/claim-logic.js";
 import {
   calculate, buildReason, clockIssue, TIME_CHOICES, endDateForCount, rememberOtExport, parseDate,
@@ -170,7 +170,9 @@ describe("other costs", () => {
   it("shows the Job folder path and copies only newer CSA pdfs", () => {
     expect(defaultSettings().OUTPUT_DIR).toBe("D:\\Documents\\Claim\\Job");
     expect(jobPathFromOutput("")).toBe("D:\\Documents\\Claim\\Job");
-    expect(jobPathFromOutput("D:\\Documents\\Claim\\Job\\Claim_form")).toBe("D:\\Documents\\Claim\\Job");
+    expect(jobPathFromOutput("D:\\Documents\\Claim\\ClaimData")).toBe("D:\\Documents\\Claim\\ClaimData");
+    expect(backupFolderName("20261217", "20261225", [])).toBe("20261217_backup20261225");
+    expect(backupFolderName("20261217", "20261225", ["20261217_backup20261225"])).toBe("20261217_backup20261225_2");
     expect(shouldCopyPdf(20, null)).toBe(true);
     expect(shouldCopyPdf(20, 10)).toBe(true);
     expect(shouldCopyPdf(10, 10)).toBe(false);
