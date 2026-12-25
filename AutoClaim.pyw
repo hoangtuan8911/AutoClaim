@@ -199,8 +199,6 @@ class AutoClaimApp(tk.Tk):
             var.trace_add("write", lambda *_args: self._invalidate_preview())
         for var in (self.location_var, self.scope_var):
             var.trace_add("write", lambda *_args: self._refresh_group_choices())
-        self.staff_en_var.trace_add("write", lambda *_args: self._sync_emp_code_lock())
-        self._sync_emp_code_lock()
         self._retitle_city()
         self.prefill_dates()
         self.refresh_highlights()
@@ -1417,18 +1415,6 @@ class AutoClaimApp(tk.Tk):
     def _setup_is_done(self):
         return core.setup_complete(self.settings, self.paths["template"])
 
-    def _sync_emp_code_lock(self, *_args):
-        code = core.employee_code_for_english_name(self.staff_en_var.get())
-        entry = getattr(self, "emp_entry", None)
-        if code:
-            if self.emp_code_var.get().strip() != code:
-                self.emp_code_var.set(code)
-            if entry is not None:
-                entry.configure(state="disabled")
-            return
-        if entry is not None:
-            entry.configure(state="normal")
-
     def _walk_widgets(self, widget):
         yield widget
         for child in widget.winfo_children():
@@ -1680,7 +1666,6 @@ class AutoClaimApp(tk.Tk):
             body, 9, "Tên tiếng Anh", self.staff_en_var, "không dấu",
         )
         self.emp_entry = self._row_entry(body, 10, "Mã nhân viên", self.emp_code_var)
-        self._sync_emp_code_lock()
         self.account_entry = self._row_entry(body, 11, "Số tài khoản", self.account_var)
         self.bank_entry = self._row_entry(body, 12, "Ngân hàng", self.bank_var)
         self.branch_entry = self._row_entry(body, 13, "Chi nhánh", self.branch_var)
