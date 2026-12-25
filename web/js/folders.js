@@ -101,6 +101,15 @@ export async function writeFile(dirHandle, name, bytes) {
   await writable.close();
 }
 
+export async function readSavedFile(rootHandle, parts, name) {
+  if (!rootHandle) throw new Error("Chưa đọc được file trong thư mục.");
+  let dir = rootHandle;
+  for (const part of parts || []) dir = await dir.getDirectoryHandle(part);
+  const fileHandle = await dir.getFileHandle(name, { create: false });
+  const file = await fileHandle.getFile();
+  return new Uint8Array(await file.arrayBuffer());
+}
+
 export async function removeDirectory(parent, name) {
   await parent.removeEntry(name, { recursive: true });
 }
