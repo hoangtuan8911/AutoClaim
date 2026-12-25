@@ -93,16 +93,19 @@ function writeTimeRows(slots, rows) {
 
 export async function readOtTemplateFields(bytes) {
   const zip = await loadZip(bytes);
-  const text = allByName(xmlDoc(await zip.file("word/document.xml").async("string")), "t").map((node) => node.textContent || "").join("").replace(/\s+/g, " ");
-  const grab = (label, next) => {
-    const match = new RegExp(label + "\\s*(.*?)\\s*" + next).exec(text);
-    return match ? match[1].trim() : "";
-  };
+  const doc = xmlDoc(await zip.file("word/document.xml").async("string"));
+  const found = {};
+  for (const row of allByName(doc, "tr")) {
+    const cells = rowCells(row);
+    if (cells.length < 2) continue;
+    const key = LABELS[cellText(cells[0]).toLowerCase()];
+    if (key && !found[key]) found[key] = cellText(cells[cells.length - 1]);
+  }
   return {
-    OT_REQUEST_BY: grab("Request by", "Position"),
-    OT_POSITION: grab("Position", "Department"),
-    OT_DEPARTMENT: grab("Department", "Manager|Request date|Date"),
-    OT_MANAGER: grab("Manager", "Request date|Date|Reason"),
+    OT_REQUEST_BY: found.request_by || "",
+    OT_POSITION: found.position || "",
+    OT_DEPARTMENT: found.department || "",
+    OT_MANAGER: found.manager || "",
   };
 }
 
