@@ -5,6 +5,8 @@ import {
   signInWithEmailAndPassword,
   signOut,
   onAuthStateChanged,
+  setPersistence,
+  inMemoryPersistence,
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 import { firebaseConfig } from "./firebase-config.js";
 import { loginEmail, normalizeLogin, registerProblems } from "./claim-logic.js";
@@ -15,6 +17,12 @@ export const auth = getAuth(app);
 
 export function watchAuth(callback) {
   return onAuthStateChanged(auth, callback);
+}
+
+export async function clearRestoredSession() {
+  await auth.authStateReady();
+  await setPersistence(auth, inMemoryPersistence);
+  if (auth.currentUser) await signOut(auth);
 }
 
 export async function loginTaken(login) {
