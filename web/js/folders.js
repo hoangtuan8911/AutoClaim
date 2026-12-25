@@ -40,8 +40,13 @@ async function idbDelete(key) {
   });
 }
 
+// Newer Android browsers have the folder picker too, but the claim steps need a computer.
+export function isPhone(nav = navigator) {
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent) || (/Macintosh/.test(nav.userAgent) && nav.maxTouchPoints > 1);
+}
+
 export function supportsFolders() {
-  return typeof window.showDirectoryPicker === "function";
+  return !isPhone() && typeof window.showDirectoryPicker === "function";
 }
 
 export async function pickFolder() {

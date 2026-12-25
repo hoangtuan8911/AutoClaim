@@ -22,9 +22,9 @@ import {
 } from "./track-logic.js";
 import { watchAuth, registerAccount, loginAccount, logoutAccount, restoredSession, hasRememberedLogin, accountStatus, replaceResetPassword } from "./auth.js";
 import { listAccounts, resetAccount, deleteAccount } from "./admin.js";
-import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, clearTemplate, saveTracking, saveProfile, permissionDenied, warmDatabase } from "./store.js";
+import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, clearTemplate, readTracking, saveTracking, saveProfile, permissionDenied, warmDatabase } from "./store.js";
 import {
-  supportsFolders, pickFolder, pickFiles, browseFolder, rememberFolder, readServiceDates, rememberServiceDates, restoreFolder, getNestedDirectory, ensurePermission,
+  supportsFolders, isPhone, pickFolder, pickFiles, browseFolder, rememberFolder, readServiceDates, rememberServiceDates, restoreFolder, getNestedDirectory, ensurePermission,
   findClaimDates, getDirectory, writeFile, fileExists, downloadBytes, listChildNames, readSavedFile,
   forgetFolder, directoryExists, backupDirectory,
 } from "./folders.js";
@@ -117,16 +117,25 @@ function askExpectedDate() {
   });
 }
 
-async function persistTracking(next) {
-  const previous = state.tracking;
-  state.tracking = next;
+// The phone and the computer share this list, so change the saved copy, not the one loaded earlier.
+async function persistTracking(change) {
   try {
-    await saveTracking(state.user.uid, state.tracking);
+    const next = change(await readTracking(state.user.uid));
+    await saveTracking(state.user.uid, next);
+    state.tracking = next;
     return true;
   } catch {
-    state.tracking = previous;
     return false;
   }
+}
+
+async function refreshTracking() {
+  const user = state.user;
+  if (!user || $("track-tab").classList.contains("hidden")) return;
+  const items = await readTracking(user.uid).catch(() => null);
+  if (!items || state.user !== user) return;
+  state.tracking = items;
+  renderTracking();
 }
 
 function logClaim(text) {
@@ -739,7 +748,7 @@ async function exportClaim() {
     label: state.claimHistory[0] ? state.claimHistory[0].label : "Job",
     due_amount: jobDueAmount(exportedRows, allowance),
   }, expectedDate, exportedAt);
-  const ok = await persistTracking([item, ...state.tracking]);
+  const ok = await persistTracking((saved) => [item, ...saved]);
   if (!ok) logClaim(($("claim-log").textContent || "") + "\nChưa lưu được khoản theo dõi.");
 }
 
@@ -1364,7 +1373,7 @@ async function exportOt(printAfter, forms) {
       hours: otFileHours(item.file, item.break_time),
     }));
     const item = makeOtItem(lines, expectedDate, exportedAt, state.otHistory[0] ? state.otHistory[0].label : "OT");
-    const ok = await persistTracking([item, ...state.tracking]);
+    const ok = await persistTracking((saved) => [item, ...saved]);
     if (!ok) $("ot-log").textContent += " Chưa lưu được khoản theo dõi.";
   }
   if (printAfter) {
@@ -1417,6 +1426,10 @@ async function enterApp(user) {
   paintOtIdentity();
   renderOtForms();
   applyScopeLock();
+  if (!supportsFolders()) {
+    showMainTab("track");
+    return;
+  }
   if (setupComplete(state.settings)) return;
   if (state.login === ADMIN_LOGIN) openAccounts();
   else openSettings();
@@ -1468,7 +1481,9 @@ function showMainTab(name) {
   $("tab-claim").classList.toggle("active", name === "claim");
   $("tab-ot").classList.toggle("active", name === "ot");
   $("tab-track").classList.toggle("active", name === "track");
-  if (name === "track") renderTracking();
+  if (name !== "track") return;
+  renderTracking();
+  refreshTracking();
 }
 
 function moneyText(value) {
@@ -1511,10 +1526,10 @@ function renderTracking() {
     const index = state.tracking.indexOf(item);
     const overdue = isOverdue(item, today) ? "overdue" : "";
     const action = item.status === "open" ? "<button type='button' class='btn-run' data-receipt='" + index + "'>Ghi nhận</button> <button type='button' class='btn-danger' data-remove='" + index + "'>Xóa</button>" : "";
-    return "<tr class='" + overdue + "'><td>" + (item.kind === "ot" ? "OT" : "Job") + "</td><td>" + exportedDay(item.exported_at) +
-      "</td><td><button type='button' class='btn-accent' data-detail='" + index + "'>" + (item.label || "") + "</button></td><td>" +
-      itemDueText(item) + "</td><td>" + itemReceivedText(item) + "</td><td>" + itemWaitingText(item) + "</td><td>" +
-      (item.expected_date || "") + "</td><td>" + statusText(item) + "<br>" + closeNote(item) + "</td><td>" + action + "</td></tr>";
+    return "<tr class='" + overdue + "'><td data-label='Loại'>" + (item.kind === "ot" ? "OT" : "Job") + "</td><td data-label='Ngày xuất'>" + exportedDay(item.exported_at) +
+      "</td><td data-label='Khoản'><button type='button' class='btn-accent' data-detail='" + index + "'>" + (item.label || "") + "</button></td><td data-label='Phải thu'>" +
+      itemDueText(item) + "</td><td data-label='Đã nhận'>" + itemReceivedText(item) + "</td><td data-label='Còn chờ'>" + itemWaitingText(item) + "</td><td data-label='Ngày dự kiến'>" +
+      (item.expected_date || "") + "</td><td data-label='Trạng thái'><span>" + statusText(item) + "<br>" + closeNote(item) + "</span></td><td>" + action + "</td></tr>";
   }).join("");
   $("track-rows").querySelectorAll("[data-detail]").forEach((button) => {
     button.onclick = () => showTrackDetail(Number(button.dataset.detail));
@@ -1530,7 +1545,7 @@ function renderTracking() {
 async function removeTracked(item) {
   const received = (item.receipts || []).length ? "\nKhoản này đã nhận " + itemReceivedText(item) + ", phần ghi nhận đó cũng bị xóa." : "";
   if (!confirm("Xóa khoản chờ nhận này?\n" + (item.label || "") + "\nCòn chờ: " + itemWaitingText(item) + received + "\nKhông khôi phục được.")) return;
-  const ok = await withProcessing("Đang xóa khoản...", () => persistTracking(state.tracking.filter((entry) => entry !== item)));
+  const ok = await withProcessing("Đang xóa khoản...", () => persistTracking((saved) => saved.filter((entry) => entry.id !== item.id)));
   renderTracking();
   if (!ok) alert("Chưa xóa được. Kiểm tra mạng rồi thử lại.");
 }
@@ -1596,7 +1611,7 @@ function openReceipt(index) {
   const body = item.kind === "job"
     ? `<p>Đã nhận ${moneyText(jobReceived(item))}. Còn chờ ${moneyText(jobWaiting(item))}.</p>
        <label class="field">Ngày nhận <input id="receipt-at" class="w-date" type="date" value="${toIsoDate(todayText())}"></label>
-       <label class="field">Số tiền nhận <input id="receipt-amount" class="w-money" value="${moneyText(jobWaiting(item))}"></label>`
+       <label class="field">Số tiền nhận <input id="receipt-amount" class="w-money" inputmode="numeric" value="${moneyText(jobWaiting(item))}"></label>`
     : `<p>Đã nhận ${otReceivedHours(item)} giờ. Còn chờ ${otWaitingHours(item)} giờ.</p>
        <label class="field">Ngày nhận <input id="receipt-at" class="w-date" type="date" value="${toIsoDate(todayText())}"></label>
        ${(item.lines || []).map((line, lineIndex) => line.received ? "" : "<label><input type='checkbox' checked data-line='" + lineIndex + "'> " + line.request_date + " · " + line.description + " · " + line.hours + " giờ</label>").join("")}`;
@@ -1615,15 +1630,14 @@ function openReceipt(index) {
   $("receipt-save").onclick = async () => {
     $("receipt-save").disabled = true;
     try {
-      await saveReceipt(index);
+      await saveReceipt(item);
     } finally {
       if ($("receipt-save")) $("receipt-save").disabled = false;
     }
   };
 }
 
-async function saveReceipt(index) {
-  const item = state.tracking[index];
+async function saveReceipt(item) {
   const at = readDateValue("receipt-at");
   const waitMore = $("receipt-wait").value === "yes";
   const payload = {
@@ -1646,9 +1660,18 @@ async function saveReceipt(index) {
     return;
   }
   if (result.item.status === "closed" && !confirm("Đóng khoản này? Phần chưa nhận sẽ không quay lại chờ nhận.")) return;
-  const next = state.tracking.slice();
-  next[index] = result.item;
-  const ok = await withProcessing("Đang lưu đợt nhận...", () => persistTracking(next));
+  let changedElsewhere = false;
+  const ok = await withProcessing("Đang lưu đợt nhận...", () => persistTracking((saved) => {
+    const at = saved.findIndex((entry) => entry.id === item.id);
+    changedElsewhere = JSON.stringify(saved[at]) !== JSON.stringify(item);
+    return changedElsewhere ? saved : saved.with(at, result.item);
+  }));
+  if (ok && changedElsewhere) {
+    hidePopup();
+    renderTracking();
+    alert("Khoản này vừa được cập nhật trên máy khác, đợt vừa nhập chưa lưu. Xem lại rồi ghi nhận nếu còn thiếu.");
+    return;
+  }
   if (!ok) {
     $("receipt-error").textContent = "Chưa lưu được theo dõi lên tài khoản.";
     return;
@@ -1822,6 +1845,7 @@ function bind() {
   $("btn-admin").onclick = openAccounts;
   $("btn-help").onclick = () => showPopup("Hướng dẫn", `
     <ol>
+      <li>Trên điện thoại chỉ dùng tab Theo dõi: bấm Ghi nhận khi đã nhận tiền. Claim Công Tác và Claim OT làm trên máy tính bằng Chrome hoặc Edge.</li>
       <li>Đăng ký hoặc đăng nhập bằng tên và mật khẩu. Tick Ghi nhớ đăng nhập thì lần sau mở trang không phải nhập lại, chỉ nên dùng trên máy của mình. Không tick thì mở lại trang phải đăng nhập lại.</li>
       <li>Quên mật khẩu thì nhờ người quản trị reset. Đăng nhập bằng 12345678 rồi app bắt đặt mật khẩu mới. Tên hiển thị sửa trong Cấu hình (nút bánh răng).</li>
       <li>Mở Cấu hình. Nhập tên tài khoản Windows để có đường dẫn CSA gốc, bấm Chọn CSA gốc rồi Ctrl+V vào ô Folder (app đã copy sẵn đường dẫn). Bấm Chọn nơi lưu để chọn thư mục lưu file xuất. App hiện hai đường dẫn chứa report và OT, sửa được nhưng phải nằm trong nơi lưu. Chọn Template Claim và Template OT để app đọc thông tin và tự điền, hoặc điền tay. File xuất luôn theo mẫu chuẩn của app. Bấm Lưu ở đầu hoặc cuối trang. Nút Xóa setting xóa cấu hình của tài khoản đang đăng nhập, lịch sử vẫn giữ.</li>
@@ -1900,11 +1924,15 @@ function bind() {
   });
 }
 
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshTracking();
+});
+
 async function boot() {
   if (!supportsFolders()) {
-    $("browser-block").classList.remove("hidden");
-    $("auth-screen").classList.add("hidden");
-    return;
+    document.body.classList.add("track-only");
+    const note = (isPhone() ? "Trên điện thoại" : "Trình duyệt này") + " chỉ xem và cập nhật được phần Theo dõi. Claim Công Tác và Claim OT làm trên máy tính bằng Chrome hoặc Edge.";
+    document.querySelectorAll(".track-only-note").forEach((line) => { line.textContent = note; });
   }
   bind();
   warmDatabase();
