@@ -137,6 +137,7 @@ th, td { border-bottom: 1px solid #d5dbe3; padding: 4px 6px; font-size: 13px; te
 .auth-card label.field input { width: 100%; }
 .stack { display: grid; gap: 8px; }
 .note { color: var(--muted); font-size: 13px; }
+.last-update { margin: 4px 0 0; }
 .hidden { display: none !important; }
 .popup-back {
   position: fixed;
