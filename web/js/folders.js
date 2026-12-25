@@ -44,10 +44,12 @@ export function supportsFolders() {
   return typeof window.showDirectoryPicker === "function";
 }
 
-export async function pickFolder(kind) {
-  const handle = await window.showDirectoryPicker({ mode: kind === "csa" ? "read" : "readwrite" });
+export async function pickFolder() {
+  return window.showDirectoryPicker({ mode: "readwrite" });
+}
+
+export async function rememberFolder(kind, handle) {
   await idbSet(kind, handle);
-  return handle;
 }
 
 export async function restoreFolder(kind) {
@@ -93,6 +95,12 @@ export async function listChildNames(dirHandle) {
 
 export async function getDirectory(parent, name, create) {
   return parent.getDirectoryHandle(name, { create: Boolean(create) });
+}
+
+export async function getNestedDirectory(root, parts, create) {
+  let dir = root;
+  for (const part of parts) dir = await getDirectory(dir, part, create);
+  return dir;
 }
 
 export async function fileExists(dirHandle, name) {
@@ -144,27 +152,27 @@ async function openReadableDirectory(parent, name, create) {
   return dir;
 }
 
-export async function openCsaDest(parent, create) {
+export async function openCsaDest(parent, create, name = "CSA") {
   if (!parent) return null;
   try {
-    return await openReadableDirectory(parent, "CSA", false);
+    return await openReadableDirectory(parent, name, false);
   } catch {
     /* missing or not readable, including a junction the browser cannot open */
   }
-  const csaExists = await directoryExists(parent, "CSA");
+  const csaExists = await directoryExists(parent, name);
   if (!csaExists && create) {
     try {
-      return await openReadableDirectory(parent, "CSA", true);
+      return await openReadableDirectory(parent, name, true);
     } catch {
       /* create failed */
     }
   }
   try {
-    return await openReadableDirectory(parent, "CSA_sync", Boolean(create));
+    return await openReadableDirectory(parent, name + "_sync", Boolean(create));
   } catch {
     if (!create) return null;
   }
-  return parent.getDirectoryHandle("CSA_sync", { create: true });
+  return parent.getDirectoryHandle(name + "_sync", { create: true });
 }
 
 async function copyDirectory(source, dest) {

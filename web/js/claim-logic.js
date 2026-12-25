@@ -21,7 +21,7 @@ const EN_MONTHS = {
 };
 
 export const SETTING_KEYS = [
-  "LOCATION", "SOURCE_DIR", "OUTPUT_DIR", "CSA_DIR", "WIN_USER", "ALLOWANCE", "OVERNIGHT",
+  "LOCATION", "SOURCE_DIR", "OUTPUT_DIR", "REPORT_DIR", "CSA_DIR", "WIN_USER", "ALLOWANCE", "OVERNIGHT",
   "SETUP_DONE", "STAFF_NAME", "STAFF_NAME_VI", "STAFF_NAME_EN",
   "EMP_CODE", "ACCOUNT", "BANK", "BRANCH", "PDF_DATE_FORMAT",
   "OT_REQUEST_BY", "OT_POSITION", "OT_DEPARTMENT", "OT_MANAGER",
@@ -34,6 +34,7 @@ export function defaultSettings() {
     LOCATION: "",
     SOURCE_DIR: "",
     OUTPUT_DIR: "",
+    REPORT_DIR: "",
     CSA_DIR: "",
     WIN_USER: "",
     ALLOWANCE: DEFAULT_ALLOWANCE,
@@ -102,15 +103,16 @@ export function formatStaffName(vietnamese, english) {
 }
 
 export function fieldsFromClaimTemplate(staffText, codeText, accountText, bankText, branchText) {
-  const staff = String(staffText || "").replace(STAFF_PREFIX, "").trim();
+  const value = (text) => String(text || "").replace(/^[^:]*:/, "").trim();
+  const staff = value(staffText);
   const match = /^(.*?)\s*\((.*)\)\s*$/.exec(staff);
   return {
     STAFF_NAME_VI: match ? match[1].trim() : staff,
     STAFF_NAME_EN: match ? match[2].trim() : "",
     EMP_CODE: String(codeText || "").trim(),
-    ACCOUNT: String(accountText || "").replace(ACCOUNT_PREFIX, "").trim(),
-    BANK: String(bankText || "").replace(BANK_PREFIX, "").trim(),
-    BRANCH: String(branchText || "").replace(BRANCH_PREFIX, "").trim(),
+    ACCOUNT: value(accountText),
+    BANK: value(bankText),
+    BRANCH: value(branchText),
   };
 }
 
@@ -542,8 +544,7 @@ export function parentFolderPath(path) {
 export const DEFAULT_JOB_PATH = "D:\\Documents\\Claim\\Job";
 
 export function jobPathFromOutput(path) {
-  const saved = String(path || "").trim();
-  return saved.includes("\\") || saved.includes("/") ? saved : "";
+  return String(path || "").trim().replace(/[\\/]+$/, "");
 }
 
 export function looksLikeClaimFolder(folderName, childNames) {
@@ -568,6 +569,49 @@ export function csaSavePath(savePath, destName) {
   const root = String(savePath || "").trim().replace(/[\\/]+$/, "");
   const name = String(destName || "CSA").trim() || "CSA";
   return root ? root + "\\" + name : "";
+}
+
+export function relativeParts(rootPath, path) {
+  const split = (text) => String(text || "").trim().split(/[\\/]+/).filter(Boolean);
+  const root = split(rootPath);
+  const parts = split(path);
+  if (!root.length || parts.length < root.length) return null;
+  if (root.some((part, index) => part.toLowerCase() !== parts[index].toLowerCase())) return null;
+  const rest = parts.slice(root.length);
+  return rest.some((part) => /^\.+$/.test(part) || /[<>:"|?*]/.test(part)) ? null : rest;
+}
+
+export function rebasePath(oldRoot, newRoot, path) {
+  const parts = relativeParts(oldRoot, path);
+  return parts ? [jobPathFromOutput(newRoot), ...parts].join("\\") : path;
+}
+
+export function savePaths(settings, reportIsRoot = false) {
+  const root = jobPathFromOutput(settings?.OUTPUT_DIR);
+  if (!root) return null;
+  const inside = (path, fallback) => (relativeParts(root, path) ? jobPathFromOutput(path) : fallback);
+  return {
+    root,
+    report: inside(settings.REPORT_DIR, reportIsRoot ? root : reportSavePath(root)),
+    csa: inside(settings.CSA_DIR, csaSavePath(root)),
+    ot: inside(settings.OT_OUTPUT_DIR, otSavePath(root)),
+  };
+}
+
+export function savePathProblem(root, report, csa, ot) {
+  const lines = [["Đường dẫn chứa report", report], ["Đường dẫn chứa CSA đồng bộ", csa], ["Đường dẫn chứa OT", ot]];
+  for (const [label, path] of lines) {
+    if (!relativeParts(root, path)) return label + " phải nằm trong " + root + ".";
+  }
+  if (relativeParts(csa, report) || relativeParts(csa, ot)) {
+    return "Thư mục CSA đồng bộ phải tách riêng, không chứa report hoặc OT.";
+  }
+  return "";
+}
+
+export function fallbackClaimDate(today = new Date()) {
+  const back = today.getDate() < 5 ? 1 : 0;
+  return new Date(today.getFullYear(), today.getMonth() - back, 1);
 }
 
 export function csaSourcePath(winUser) {

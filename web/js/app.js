@@ -5,7 +5,8 @@ import {
   manualAmountTotal, previewRowsForTag, MANUAL_COST_TYPES, manualCostType,
   manualInvoiceText, manualRowEmpty, manualRowProblems, manualTypeIdFromAmounts, claimExcelName, claimPdfName,
   folderLeafName, jobPathFromOutput, shouldCopyPdf, backupFolderName, fieldsFromClaimTemplate,
-  looksLikeClaimFolder, reportSavePath, otSavePath, csaSavePath, csaSourcePath, isCsaDestPath,
+  looksLikeClaimFolder, csaSourcePath, isCsaDestPath, parentFolderPath,
+  relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate,
   fieldProblems, todayStamp, newerFolderNames, PDF_DATE_FORMATS, employeeCodeForEnglishName,
 } from "./claim-logic.js";
 import {
@@ -22,7 +23,7 @@ import {
 import { watchAuth, registerAccount, loginAccount, logoutAccount, clearRestoredSession } from "./auth.js";
 import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, saveTemplate, clearTemplate, saveTracking } from "./store.js";
 import {
-  supportsFolders, pickFolder, restoreFolder, ensurePermission, walkPdfs,
+  supportsFolders, pickFolder, rememberFolder, restoreFolder, getNestedDirectory, ensurePermission, walkPdfs,
   findClaimDates, getDirectory, writeFile, fileExists, removeDirectory, downloadBytes, listChildNames, readSavedFile,
   forgetFolder, directoryExists, backupDirectory, openCsaDest,
 } from "./folders.js";
@@ -298,83 +299,40 @@ function jobReady() {
   return Boolean(state.folders.job);
 }
 
-function csaDestName() {
-  return state.folders.csa?.name || folderLeafName(state.settings.CSA_DIR) || "CSA";
-}
-
-function savePathLines() {
-  const root = savedJobPath().replace(/[\\/]+$/, "");
-  if (!root) return "";
-  const csa = String(state.settings.CSA_DIR || "").trim() || csaSavePath(root, csaDestName());
-  return "Lưu report: " + reportSavePath(root) + "\nLưu CSA: " + csa + "\nLưu OT: " + otSavePath(root);
-}
-
-async function bindJob(handle, create, write = true) {
+async function bindJob(handle, create, write = true, settings = state.settings) {
   state.folders.job = handle;
   state.folders.claim = null;
   state.folders.csa = null;
   state.folders.ot = null;
-  if (!handle || !(await ensurePermission(handle, write))) return false;
+  if (!handle) return false;
+  let paths;
   try {
+    if (!(await ensurePermission(handle, write))) return false;
     const names = await listChildNames(handle);
-    state.folders.claim = looksLikeClaimFolder(handle.name, names)
-      ? handle
-      : await getDirectory(handle, "Claim_form", create);
+    paths = savePaths({ ...settings, OUTPUT_DIR: settings.OUTPUT_DIR || handle.name }, looksLikeClaimFolder(handle.name, names));
+    state.folders.claim = await getNestedDirectory(handle, relativeParts(paths.root, paths.report), create);
   } catch {
-    state.folders.claim = null;
     return false;
   }
   try {
-    state.folders.ot = await getDirectory(handle, "OT", create);
+    state.folders.ot = await getNestedDirectory(handle, relativeParts(paths.root, paths.ot), create);
   } catch {
     state.folders.ot = null;
   }
   try {
-    state.folders.csa = await openCsaDest(handle, create);
+    const parts = relativeParts(paths.root, paths.csa);
+    const name = parts.pop();
+    state.folders.csa = await openCsaDest(await getNestedDirectory(handle, parts, create), create, name);
   } catch {
     state.folders.csa = null;
   }
-  return Boolean(state.folders.claim);
+  return true;
 }
 
 async function readyClaimFolder() {
   const job = state.folders.job || await restoreFolder("job");
-  if (!job || !(await ensurePermission(job, false))) return null;
-  state.folders.job = job;
-  try {
-    const names = await listChildNames(job);
-    if (looksLikeClaimFolder(job.name, names)) {
-      state.folders.claim = job;
-      return job;
-    }
-    state.folders.claim = await getDirectory(job, "Claim_form", false);
-    return state.folders.claim;
-  } catch {
-    return null;
-  }
-}
-
-function askSavePath(folderName) {
-  return new Promise((resolve) => {
-    showPopup("Đường dẫn thư mục lưu", `
-      <div class="stack">
-        <p class="note">Nhập đủ đường dẫn của thư mục vừa chọn: ${escapeHtml(folderName)}</p>
-        <label class="field">Đường dẫn lưu <input id="save-path-input" class="w-path" value=""></label>
-        <p id="save-path-error" class="skip"></p>
-        <button id="save-path-ok" class="btn-run" type="button">Xác nhận đường dẫn</button>
-      </div>`);
-    state.popupDone = () => resolve("");
-    $("save-path-ok").onclick = () => {
-      const path = $("save-path-input").value.trim().replace(/[\\/]+$/, "");
-      if (folderLeafName(path).toLowerCase() !== String(folderName || "").toLowerCase()) {
-        $("save-path-error").textContent = "Đường dẫn phải kết thúc bằng tên thư mục vừa chọn.";
-        return;
-      }
-      state.popupDone = null;
-      hidePopup();
-      resolve(path);
-    };
-  });
+  await bindJob(job, false, false);
+  return state.folders.claim;
 }
 
 async function saveCsaPath(path) {
@@ -404,24 +362,18 @@ function bindMoneyInput(input, onParsed) {
   });
 }
 
-function csaFolderName(path) {
-  return folderLeafName(path);
-}
-
 function escapeHtml(text) {
   return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 }
 
 function paintFolderStatus() {
-  const csa = savedCsaPath();
-  const root = savedJobPath() ? savedJobPath().replace(/[\\/]+$/, "") : "";
-  const names = [
-    "CSA gốc: " + (csa || "chưa chọn"),
-    "Lưu report: " + (root ? reportSavePath(root) : "chưa chọn"),
-    "Lưu CSA: " + (root ? (String(state.settings.CSA_DIR || "").trim() || csaSavePath(root, csaDestName())) : "chưa chọn"),
-    "Lưu OT: " + (root ? otSavePath(root) : "chưa chọn"),
-  ];
-  $("folder-status").textContent = names.join(" · ");
+  const paths = savePaths(state.settings);
+  $("folder-status").textContent = [
+    "CSA gốc: " + (savedCsaPath() || "chưa chọn"),
+    "Lưu report: " + (paths?.report || "chưa chọn"),
+    "Lưu CSA: " + (paths?.csa || "chưa chọn"),
+    "Lưu OT: " + (paths?.ot || "chưa chọn"),
+  ].join(" · ");
 }
 
 function currentScope() {
@@ -501,33 +453,41 @@ function fillPreviewTable(id, rows, tag) {
   });
 }
 
-function confirmCsaScan() {
+function askCsaFiles(syncedCount) {
   return new Promise((resolve) => {
-    showPopup("Xác nhận thư mục CSA", `
+    const reuse = syncedCount
+      ? `<button id="csa-reuse" class="btn-accent" type="button">Quét bản đã đồng bộ (${syncedCount} report)</button>`
+      : "";
+    showPopup("Đồng bộ CSA", `
       <div class="stack">
         <label class="field">Đường dẫn CSA gốc <input id="csa-path" class="w-path" value="${escapeHtml(savedCsaPath())}"></label>
-        <p class="note">Sửa đường dẫn nếu chưa đúng. Sau khi xác nhận, chọn thư mục ServiceAssignments. App copy PDF sang thư mục lưu CSA rồi quét bản copy đó.</p>
+        <p class="note">Bấm Chọn CSA gốc, dán đường dẫn trên vào ô Folder của hộp chọn. App copy report mới sang thư mục CSA đồng bộ rồi quét.</p>
         <p id="csa-path-error" class="skip"></p>
-        <button id="csa-confirm" class="btn-run" type="button">Xác nhận quét</button>
+        <div class="row"><button id="csa-confirm" class="btn-run" type="button">Chọn CSA gốc và quét</button>${reuse}</div>
       </div>`);
-    state.popupDone = () => resolve("");
-    $("csa-confirm").onclick = async () => {
-      const path = $("csa-path").value.trim();
-      if (!csaFolderName(path)) {
-        $("csa-path-error").textContent = "Nhập đường dẫn thư mục CSA.";
-        return;
-      }
-      try {
-        await saveCsaPath(path);
-      } catch {
-        $("csa-path-error").textContent = "Chưa lưu được đường dẫn CSA. Kiểm tra mạng rồi thử lại.";
-        return;
-      }
+    state.popupDone = () => resolve(null);
+    const finish = (files) => {
       state.popupDone = null;
       hidePopup();
-      resolve(path);
+      resolve(files);
+    };
+    if (syncedCount) $("csa-reuse").onclick = () => finish([]);
+    $("csa-confirm").onclick = async () => {
+      const path = $("csa-path").value.trim();
+      const files = await chooseCsaSource();
+      if (!files.length) return;
+      if (!pdfCount(files)) {
+        $("csa-path-error").textContent = "Thư mục vừa chọn không có report PDF.";
+        return;
+      }
+      if (path && path !== savedCsaPath()) saveCsaPath(path).catch(() => {});
+      finish(files);
     };
   });
+}
+
+function pdfCount(files) {
+  return files.filter((file) => file.name.toLowerCase().endsWith(".pdf")).length;
 }
 
 function chooseCsaSource() {
@@ -547,12 +507,12 @@ function chooseCsaSource() {
   });
 }
 
-async function syncCsaFiles(files, destRoot) {
+async function syncCsaFiles(files, destRoot, onProgress) {
   const pdfs = files.filter((file) => file.name.toLowerCase().endsWith(".pdf"));
   let copied = 0;
   for (let index = 0; index < pdfs.length; index += 1) {
     const file = pdfs[index];
-    setStatus("claim-status", "Đang đồng bộ report " + (index + 1) + "/" + pdfs.length + ": " + file.name, "busy");
+    onProgress("Đang đồng bộ report " + (index + 1) + "/" + pdfs.length + ": " + file.name);
     await paintSoon();
     const parts = String(file.webkitRelativePath || file.name).split("/").filter(Boolean);
     const name = parts.pop();
@@ -588,27 +548,6 @@ async function scanClaim() {
     logClaim("Chưa mở được thư mục lưu CSA. Chọn lại thư mục lưu trong Cấu hình.");
     return;
   }
-  let sourceReady = await walkPdfs(state.folders.csa);
-  if (!sourceReady.length) {
-    const confirmed = await confirmCsaScan();
-    if (!confirmed) {
-      setStatus("claim-status", "Chưa xác nhận thư mục CSA gốc.", "bad");
-      logClaim("Chưa xác nhận thư mục CSA gốc.");
-      return;
-    }
-    const sourceFiles = await chooseCsaSource();
-    if (!sourceFiles.length) {
-      setStatus("claim-status", "Chưa chọn thư mục CSA gốc.", "bad");
-      logClaim("Chưa chọn thư mục CSA gốc.");
-      return;
-    }
-    if (!sourceFiles.some((file) => file.name.toLowerCase().endsWith(".pdf"))) {
-      setStatus("claim-status", "Không có report để đồng bộ.", "bad");
-      logClaim("Không có report để đồng bộ.");
-      return;
-    }
-    await syncCsaFiles(sourceFiles, state.folders.csa);
-  }
   const scope = document.querySelector("input[name=scope]:checked").value;
   const problems = fieldProblems(state.settings, scope, readDateValue("city-date"), readDateValue("province-date"));
   if (problems.size) {
@@ -616,8 +555,15 @@ async function scanClaim() {
     logClaim("Thiếu hoặc sai ngày claim cuối / setting.");
     return;
   }
+  const sourceFiles = await askCsaFiles((await walkPdfs(state.folders.csa)).length);
+  if (!sourceFiles) {
+    setStatus("claim-status", "Chưa chọn thư mục CSA gốc.", "bad");
+    logClaim("Chưa chọn thư mục CSA gốc.");
+    return;
+  }
   setClaimBusy(true);
   try {
+    await syncCsaFiles(sourceFiles, state.folders.csa, (text) => setStatus("claim-status", text, "busy"));
     const chosen = await walkPdfs(state.folders.csa);
     const location = normalizeLocation(state.settings.LOCATION);
     const cutoff = scanCutoffDate(scope, location, readDateValue("city-date"), readDateValue("province-date"));
@@ -676,6 +622,7 @@ async function exportClaim() {
   if (!state.preview || state.claimBusy) return;
   const expectedDate = await askExpectedDate();
   if (!expectedDate) return;
+  if (state.folders.job) await bindJob(state.folders.job, true);
   const groups = rowsForExport(state.preview.groups, state.manuals);
   const allowance = parseAllowance(state.settings.ALLOWANCE);
   const template = await currentClaimTemplate();
@@ -796,38 +743,69 @@ async function exportClaim() {
   if (!ok) logClaim(($("claim-log").textContent || "") + "\nChưa lưu được khoản theo dõi.");
 }
 
+function templateName(template) {
+  return template ? "Đang dùng: " + escapeHtml(template.name || "bản riêng") : "Đang dùng mẫu mặc định";
+}
+
 function settingsFormHtml() {
   const s = state.settings;
+  const paths = savePaths(s);
   const formats = PDF_DATE_FORMATS.map((item) => "<option" + (item === s.PDF_DATE_FORMAT ? " selected" : "") + ">" + item + "</option>").join("");
   return `
     <div class="stack">
+      <div class="row">
+        <button type="button" class="btn-save" data-save-settings>Lưu</button>
+        <button type="button" class="btn-danger" id="clear-settings">Xóa setting</button>
+      </div>
+      <p data-settings-status class="note"></p>
       <label class="field">Khu vực
         <select id="set-location" class="w-short"><option value="">Chọn</option><option ${s.LOCATION === "HCM" ? "selected" : ""}>HCM</option><option ${s.LOCATION === "HN" ? "selected" : ""}>HN</option></select>
       </label>
-      <input type="hidden" id="set-job-path" value="${escapeHtml(savedJobPath())}">
-      <p id="save-path-lines" class="note">${savedJobPath() ? escapeHtml(savePathLines()).replace(/\n/g, "<br>") : "Chọn thư mục lưu để hiện đường dẫn."}</p>
-      <label class="field">Đường dẫn lưu CSA <input id="set-csa-dir" class="w-path" value="${escapeHtml(String(s.CSA_DIR || "").trim() || (savedJobPath() ? csaSavePath(savedJobPath().replace(/[\\/]+$/, ""), csaDestName()) : ""))}"></label>
-      <label class="field">Tên tài khoản Windows <input id="set-win-user" class="w-text" value="${escapeHtml(s.WIN_USER || "")}"></label>
-      <label class="field">Đường dẫn CSA gốc <input id="set-csa-source" class="w-path" value="${escapeHtml(savedCsaPath())}"></label>
-      <p class="note">Chọn thư mục lưu, ví dụ Job. App tạo Claim_form, CSA và OT nếu chưa có. Nếu Claim_form đã được chọn thì dùng luôn thư mục đó. Nhập tên tài khoản Windows để hiện đường dẫn CSA gốc. Trình duyệt không tự mở AppData, nên bấm Chọn thư mục CSA gốc rồi chọn ServiceAssignments để copy report về.</p>
-      <div class="row">
-        <button type="button" class="btn-accent" id="pick-job">Chọn thư mục lưu</button>
-        <button type="button" class="btn-accent" id="pick-csa-source">Chọn thư mục CSA gốc</button>
-        <button type="button" class="btn-danger" id="clear-settings">Xóa setting</button>
+      <div class="card stack">
+        <strong>Đường dẫn CSA gốc</strong>
+        <label class="field">Tên tài khoản Windows <input id="set-win-user" class="w-text" value="${escapeHtml(s.WIN_USER || "")}"></label>
+        <div class="path-row">
+          <input id="set-csa-source" aria-label="Đường dẫn CSA gốc" value="${escapeHtml(savedCsaPath())}">
+          <button type="button" class="btn-accent" id="pick-csa-source">Chọn CSA gốc</button>
+        </div>
+        <p id="csa-source-status" class="note">Nhập tên tài khoản Windows để có đường dẫn, rồi dán đường dẫn đó vào ô Folder của hộp chọn.</p>
+        <strong>Đường dẫn lưu file xuất</strong>
+        <div class="path-row">
+          <input id="set-job-path" aria-label="Đường dẫn lưu file xuất" value="${escapeHtml(savedJobPath())}">
+          <button type="button" class="btn-accent" id="pick-job">Chọn nơi lưu</button>
+        </div>
+        <p id="job-status" class="note">Trình duyệt chỉ cho app biết tên thư mục. Muốn hiện đủ đường dẫn thì gõ thêm phần phía trước.</p>
+        <div id="save-path-lines" class="stack ${paths ? "" : "hidden"}">
+          <label class="field">1. Đường dẫn chứa report <input id="set-report-dir" class="w-path" value="${escapeHtml(paths?.report)}"></label>
+          <label class="field">2. Đường dẫn chứa CSA đồng bộ <input id="set-csa-dir" class="w-path" value="${escapeHtml(paths?.csa)}"></label>
+          <label class="field">3. Đường dẫn chứa OT <input id="set-ot-dir" class="w-path" value="${escapeHtml(paths?.ot)}"></label>
+        </div>
       </div>
-      <label class="field">Tên tiếng Việt <input id="set-vi" class="w-text" value="${s.STAFF_NAME_VI || ""}"></label>
-      <label class="field">Tên tiếng Anh <input id="set-en" class="w-text" value="${s.STAFF_NAME_EN || ""}"></label>
-      <label class="field">Mã nhân viên <input id="set-emp" class="w-short" value="${s.EMP_CODE || ""}"></label>
-      <label class="field">Số tài khoản <input id="set-account" class="w-text" value="${s.ACCOUNT || ""}"></label>
-      <label class="field">Ngân hàng <input id="set-bank" class="w-text" value="${s.BANK || ""}"></label>
-      <label class="field">Chi nhánh <input id="set-branch" class="w-text" value="${s.BRANCH || ""}"></label>
+      <div class="card stack">
+        <strong>Template</strong>
+        <div class="row">
+          <label class="file-btn btn-accent">Chọn Template Claim <input id="set-claim-tpl" type="file" accept=".xlsx" hidden></label>
+          <span id="claim-tpl-status" class="note">${templateName(state.claimTemplate)}</span>
+        </div>
+        <div class="row">
+          <label class="file-btn btn-accent">Chọn Template OT <input id="set-ot-tpl" type="file" accept=".docx" hidden></label>
+          <span id="ot-tpl-status" class="note">${templateName(state.otTemplate)}</span>
+        </div>
+        <p class="note">Chọn xong app đọc file và điền các ô bên dưới. Cũng có thể điền tay.</p>
+      </div>
+      <label class="field">Tên tiếng Việt <input id="set-vi" class="w-text" value="${escapeHtml(s.STAFF_NAME_VI)}"></label>
+      <label class="field">Tên tiếng Anh <input id="set-en" class="w-text" value="${escapeHtml(s.STAFF_NAME_EN)}"></label>
+      <label class="field">Mã nhân viên <input id="set-emp" class="w-short" value="${escapeHtml(s.EMP_CODE)}"></label>
+      <label class="field">Số tài khoản <input id="set-account" class="w-text" value="${escapeHtml(s.ACCOUNT)}"></label>
+      <label class="field">Ngân hàng <input id="set-bank" class="w-text" value="${escapeHtml(s.BANK)}"></label>
+      <label class="field">Chi nhánh <input id="set-branch" class="w-text" value="${escapeHtml(s.BRANCH)}"></label>
       <label class="field">Tiền ăn <input id="set-allowance" class="w-money" value="${formatMoney(s.ALLOWANCE)}"></label>
       <label class="field">Tiền qua đêm <input id="set-overnight" class="w-money" value="${formatMoney(s.OVERNIGHT)}"></label>
       <label class="field">Định dạng ngày PDF <select id="set-datefmt" class="w-text">${formats}</select></label>
-      <label class="field">OT người làm <input id="set-ot-by" class="w-text" value="${s.OT_REQUEST_BY || ""}"></label>
-      <label class="field">OT chức danh <input id="set-ot-pos" class="w-text" value="${s.OT_POSITION || ""}"></label>
-      <label class="field">OT phòng <input id="set-ot-dep" class="w-text" value="${s.OT_DEPARTMENT || ""}"></label>
-      <label class="field">OT quản lý <input id="set-ot-mgr" class="w-text" value="${s.OT_MANAGER || ""}"></label>
+      <label class="field">OT người làm <input id="set-ot-by" class="w-text" value="${escapeHtml(s.OT_REQUEST_BY)}"></label>
+      <label class="field">OT chức danh <input id="set-ot-pos" class="w-text" value="${escapeHtml(s.OT_POSITION)}"></label>
+      <label class="field">OT phòng <input id="set-ot-dep" class="w-text" value="${escapeHtml(s.OT_DEPARTMENT)}"></label>
+      <label class="field">OT quản lý <input id="set-ot-mgr" class="w-text" value="${escapeHtml(s.OT_MANAGER)}"></label>
       <label class="field">Khung giờ OT <span class="pair equal"><input id="set-ot-start" class="w-time" value="${s.OT_WINDOW_START || "07:15"}"><input id="set-ot-end" class="w-time" value="${s.OT_WINDOW_END || "18:15"}"></span></label>
       <div class="stack">
         <strong>Ngày lễ</strong>
@@ -839,20 +817,18 @@ function settingsFormHtml() {
         <input type="hidden" id="set-holidays" value="${s.OT_HOLIDAYS || ""}">
         <div id="holiday-board" class="months"></div>
       </div>
-      <div class="row">
-        <label class="file-btn btn-accent">Chọn template claim <input id="set-claim-tpl" type="file" accept=".xlsx" hidden></label>
-        <label class="file-btn btn-accent">Chọn template OT <input id="set-ot-tpl" type="file" accept=".docx" hidden></label>
-      </div>
-      <p class="note">Template claim: ${state.claimTemplate ? "đang dùng bản riêng" : "đang dùng mẫu mặc định"}. Template OT: ${state.otTemplate ? "đang dùng bản riêng" : "đang dùng mẫu mặc định"}.</p>
-      <button type="button" class="btn-save" id="set-save">Lưu</button>
+      <p data-settings-status class="note"></p>
+      <button type="button" class="btn-save" data-save-settings>Lưu</button>
     </div>`;
 }
 
 function readSettingsForm() {
   const next = { ...state.settings };
   next.LOCATION = $("set-location").value;
-  next.OUTPUT_DIR = $("set-job-path").value.trim();
-  next.CSA_DIR = $("set-csa-dir").value.trim();
+  next.OUTPUT_DIR = jobPathFromOutput($("set-job-path").value);
+  next.REPORT_DIR = jobPathFromOutput($("set-report-dir").value);
+  next.CSA_DIR = jobPathFromOutput($("set-csa-dir").value);
+  next.OT_OUTPUT_DIR = jobPathFromOutput($("set-ot-dir").value);
   next.WIN_USER = $("set-win-user").value.trim();
   next.SOURCE_DIR = $("set-csa-source").value.trim() || csaSourcePath(next.WIN_USER);
   next.STAFF_NAME_VI = $("set-vi").value.trim();
@@ -914,68 +890,79 @@ function bindHolidayBoard() {
   };
 }
 
+function fillFromTemplate(statusId, name, fields, inputs) {
+  let filled = 0;
+  for (const [key, id] of Object.entries(inputs)) {
+    if (!fields[key]) continue;
+    $(id).value = fields[key];
+    filled += 1;
+  }
+  const total = Object.keys(inputs).length;
+  $(statusId).textContent = name + ": đã điền " + filled + "/" + total + " ô."
+    + (filled < total ? " Ô còn lại không có trong file, điền tay." : "") + " Bấm Lưu để dùng.";
+}
+
 function openSettings() {
+  const draft = { job: state.folders.job, jobPicked: false, csaFiles: [], claimTemplate: null, otTemplate: null };
+  let shownRoot = savedJobPath();
+  const pathInputs = ["set-report-dir", "set-csa-dir", "set-ot-dir"];
+  const showRoot = (root) => {
+    if (!root) return;
+    if (shownRoot) pathInputs.forEach((id) => { $(id).value = rebasePath(shownRoot, root, $(id).value); });
+    shownRoot = root;
+    $("save-path-lines").classList.remove("hidden");
+  };
   showPopup("Cấu hình", settingsFormHtml());
   bindHolidayBoard();
   $("set-win-user").oninput = () => {
     const generated = csaSourcePath($("set-win-user").value);
     const current = $("set-csa-source").value.trim();
-    if (!current || current === csaSourcePath(state.settings.WIN_USER) || isCsaDestPath(current)) {
+    if (!current || !/[\\/]/.test(current) || current === csaSourcePath(state.settings.WIN_USER)
+      || /^C:\\Users\\[^\\]*\\AppData\\Roaming\\Mettler Toledo\\/i.test(current) || isCsaDestPath(current)) {
       $("set-csa-source").value = generated;
     }
   };
+  $("set-job-path").oninput = () => {
+    const root = jobPathFromOutput($("set-job-path").value);
+    if (shownRoot) showRoot(root);
+  };
   $("pick-job").onclick = async () => {
     let handle;
+    let names;
     try {
-      handle = await pickFolder("job");
-    } catch {
-      openSettings();
+      handle = await pickFolder();
+      names = await listChildNames(handle);
+    } catch (error) {
+      if (error?.name !== "AbortError") $("job-status").textContent = "Chưa mở được thư mục này. Chọn thư mục khác.";
       return;
     }
-    if (!(await bindJob(handle, true))) {
-      alert("Chưa ghi được thư mục lưu.");
-      openSettings();
+    if (!folderLeafName(handle.name)) {
+      $("job-status").textContent = "Chọn một thư mục, không chọn cả ổ đĩa.";
       return;
     }
-    const path = await askSavePath(handle.name);
-    if (!path) {
-      openSettings();
-      return;
-    }
-    const destName = state.folders.csa?.name || "CSA";
-    state.settings = {
-      ...state.settings,
-      OUTPUT_DIR: path,
-      CSA_DIR: csaSavePath(path, destName),
-      SOURCE_DIR: savedCsaPath() || state.settings.SOURCE_DIR,
-      WIN_USER: state.settings.WIN_USER || "",
-    };
-    paintFolderStatus();
-    openSettings();
+    draft.job = handle;
+    draft.jobPicked = true;
+    const typed = jobPathFromOutput($("set-job-path").value);
+    const root = folderLeafName(typed).toLowerCase() === handle.name.toLowerCase() ? typed : handle.name;
+    const paths = savePaths({ OUTPUT_DIR: root }, looksLikeClaimFolder(handle.name, names));
+    shownRoot = "";
+    showRoot(root);
+    $("set-job-path").value = root;
+    $("set-report-dir").value = paths.report;
+    $("set-csa-dir").value = paths.csa;
+    $("set-ot-dir").value = paths.ot;
+    $("job-status").textContent = "Đã chọn thư mục " + handle.name + ". Muốn hiện đủ đường dẫn thì gõ thêm phần phía trước. Thư mục con được tạo khi bấm Lưu.";
   };
   $("pick-csa-source").onclick = async () => {
-    if (!state.folders.job || !(await bindJob(state.folders.job, true)) || !state.folders.csa) {
-      alert("Chọn thư mục lưu trước.");
-      openSettings();
-      return;
-    }
-    const sourcePath = $("set-csa-source")?.value.trim() || savedCsaPath();
-    if (sourcePath) {
-      state.settings = { ...state.settings, SOURCE_DIR: sourcePath, WIN_USER: $("set-win-user")?.value.trim() || state.settings.WIN_USER };
-    }
-    alert("Chọn thư mục ServiceAssignments.\n" + (sourcePath || "C:\\Users\\<tên tài khoản Windows>\\AppData\\Roaming\\Mettler Toledo\\DSM\\GeneratedDocuments\\ServiceAssignments"));
-    const sourceFiles = await chooseCsaSource();
-    if (!sourceFiles.length) {
-      openSettings();
-      return;
-    }
-    try {
-      const result = await syncCsaFiles(sourceFiles, state.folders.csa);
-      alert("Đã copy " + result.copied + "/" + result.total + " report vào " + (state.settings.CSA_DIR || state.folders.csa.name) + ".");
-    } catch {
-      alert("Chưa copy được report vào thư mục CSA.");
-    }
-    openSettings();
+    const files = await chooseCsaSource();
+    if (!files.length) return;
+    const count = pdfCount(files);
+    const name = String(files[0].webkitRelativePath || "").split("/")[0];
+    draft.csaFiles = count ? files : [];
+    if (count && !$("set-csa-source").value.trim()) $("set-csa-source").value = name;
+    $("csa-source-status").textContent = count
+      ? "Đã chọn " + name + ": " + count + " report. Bấm Lưu để đồng bộ."
+      : "Thư mục " + name + " không có report PDF.";
   };
   $("clear-settings").onclick = async () => {
     if (!confirm("Xóa toàn bộ cấu hình và cache thư mục của tài khoản này? Lịch sử vẫn giữ.")) return;
@@ -1012,70 +999,104 @@ function openSettings() {
     const file = event.target.files[0];
     if (!file) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
+    event.target.value = "";
     if (!(await workbookHasClaimSheet(bytes))) {
-      alert("File template không có sheet MTVN-Period expenses.");
+      $("claim-tpl-status").textContent = file.name + ": không có sheet MTVN-Period expenses, chưa dùng file này.";
       return;
     }
-    if (state.claimTemplate && !confirm("Đổi template claim của tài khoản này?")) return;
-    state.claimTemplate = { name: file.name, base64: bytesToBase64(bytes) };
-    const fields = fieldsFromClaimTemplate(
-      await claimSheetValue(bytes, 4, 1),
-      await claimSheetValue(bytes, 4, 4),
-      await claimSheetValue(bytes, 6, 1),
-      await claimSheetValue(bytes, 7, 1),
-      await claimSheetValue(bytes, 8, 1),
-    );
-    if (fields.STAFF_NAME_VI) $("set-vi").value = fields.STAFF_NAME_VI;
-    if (fields.STAFF_NAME_EN) $("set-en").value = fields.STAFF_NAME_EN;
-    if (fields.EMP_CODE) $("set-emp").value = fields.EMP_CODE;
-    if (fields.ACCOUNT) $("set-account").value = fields.ACCOUNT;
-    if (fields.BANK) $("set-bank").value = fields.BANK;
-    if (fields.BRANCH) $("set-branch").value = fields.BRANCH;
+    draft.claimTemplate = { name: file.name, base64: bytesToBase64(bytes) };
+    const cells = [[4, 1], [4, 4], [6, 1], [7, 1], [8, 1]];
+    const fields = fieldsFromClaimTemplate(...await Promise.all(cells.map(([row, col]) => claimSheetValue(bytes, row, col))));
+    fillFromTemplate("claim-tpl-status", file.name, fields, {
+      STAFF_NAME_VI: "set-vi", STAFF_NAME_EN: "set-en", EMP_CODE: "set-emp",
+      ACCOUNT: "set-account", BANK: "set-bank", BRANCH: "set-branch",
+    });
   };
   $("set-ot-tpl").onchange = async (event) => {
     const file = event.target.files[0];
     if (!file) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
+    event.target.value = "";
     const issue = await otTemplateIssue(bytes);
     if (issue) {
-      alert(issue);
+      $("ot-tpl-status").textContent = file.name + ": " + issue;
       return;
     }
-    if (state.otTemplate && !confirm("Đổi template OT của tài khoản này?")) return;
-    state.otTemplate = { name: file.name, base64: bytesToBase64(bytes) };
-    const fields = await readOtTemplateFields(bytes);
-    if (fields.OT_REQUEST_BY) $("set-ot-by").value = fields.OT_REQUEST_BY;
-    if (fields.OT_POSITION) $("set-ot-pos").value = fields.OT_POSITION;
-    if (fields.OT_DEPARTMENT) $("set-ot-dep").value = fields.OT_DEPARTMENT;
-    if (fields.OT_MANAGER) $("set-ot-mgr").value = fields.OT_MANAGER;
+    draft.otTemplate = { name: file.name, base64: bytesToBase64(bytes) };
+    fillFromTemplate("ot-tpl-status", file.name, await readOtTemplateFields(bytes), {
+      OT_REQUEST_BY: "set-ot-by", OT_POSITION: "set-ot-pos", OT_DEPARTMENT: "set-ot-dep", OT_MANAGER: "set-ot-mgr",
+    });
   };
-  $("set-save").onclick = async () => {
-    const next = readSettingsForm();
-    if (!folderLeafName(next.OUTPUT_DIR)) {
-      alert("Chọn thư mục lưu và nhập đường dẫn.");
-      return;
-    }
-    if (!folderLeafName(next.CSA_DIR)) {
-      alert("Nhập đường dẫn lưu CSA.");
-      return;
-    }
-    if (!folderLeafName(next.SOURCE_DIR)) {
-      alert("Nhập tên tài khoản Windows hoặc đường dẫn CSA gốc.");
-      return;
-    }
+  const saveButtons = [...$("popup-body").querySelectorAll("[data-save-settings]")];
+  const showSaveStatus = (text, bad) => {
+    $("popup-body").querySelectorAll("[data-settings-status]").forEach((line) => {
+      line.textContent = text;
+      line.classList.toggle("skip", Boolean(bad));
+    });
+  };
+  const save = async () => {
+    saveButtons.forEach((button) => { button.disabled = true; });
     try {
-      await saveSettings(state.user.uid, next);
-      if (state.claimTemplate) await saveTemplate(state.user.uid, "claim", state.claimTemplate);
-      if (state.otTemplate) await saveTemplate(state.user.uid, "ot", state.otTemplate);
-      state.settings = next;
-      state.settingsDirty = false;
-      hidePopup();
-      paintFolderStatus();
-      paintOtIdentity();
-    } catch {
-      alert("Chưa lưu được. Kiểm tra mạng rồi thử lại.");
+      const problem = await saveSettingsDraft(draft, (text) => showSaveStatus(text, false));
+      if (problem) showSaveStatus(problem, true);
+      else hidePopup();
+    } finally {
+      saveButtons.forEach((button) => { button.disabled = false; });
     }
   };
+  saveButtons.forEach((button) => { button.onclick = save; });
+}
+
+function settingsProblem(next, draft) {
+  if (!next.SOURCE_DIR) return "Nhập tên tài khoản Windows hoặc chọn đường dẫn CSA gốc.";
+  if (!next.OUTPUT_DIR) return "Chọn đường dẫn lưu file xuất.";
+  if (!draft.job && next.OUTPUT_DIR !== savedJobPath()) return "Bấm Chọn nơi lưu để app được phép ghi vào thư mục.";
+  if (!draft.job && draft.csaFiles.length) return "Bấm Chọn nơi lưu trước khi đồng bộ CSA.";
+  if (draft.job && folderLeafName(next.OUTPUT_DIR).toLowerCase() !== draft.job.name.toLowerCase()) {
+    return "Đường dẫn lưu phải kết thúc bằng thư mục đã chọn: " + draft.job.name + ".";
+  }
+  return savePathProblem(next.OUTPUT_DIR, next.REPORT_DIR, next.CSA_DIR, next.OT_OUTPUT_DIR);
+}
+
+async function saveSettingsDraft(draft, onProgress) {
+  const next = readSettingsForm();
+  const problem = settingsProblem(next, draft);
+  if (problem) return problem;
+  onProgress("Đang lưu...");
+  const previous = { ...state.folders };
+  if (draft.job) {
+    const names = await listChildNames(draft.job).catch(() => []);
+    const untouched = !state.settings.REPORT_DIR && next.REPORT_DIR === savePaths({ OUTPUT_DIR: next.OUTPUT_DIR }).report;
+    if (!draft.jobPicked && untouched && looksLikeClaimFolder(draft.job.name, names)) next.REPORT_DIR = next.OUTPUT_DIR;
+    if (!(await bindJob(draft.job, true, true, next)) || !state.folders.csa || !state.folders.ot) {
+      state.folders = previous;
+      return "Chưa tạo được thư mục trong " + draft.job.name + ". Cho phép ghi rồi bấm Lưu lại.";
+    }
+    next.CSA_DIR = parentFolderPath(next.CSA_DIR) + "\\" + state.folders.csa.name;
+  }
+  try {
+    await saveSettings(state.user.uid, next);
+    if (draft.claimTemplate) await saveTemplate(state.user.uid, "claim", draft.claimTemplate);
+    if (draft.otTemplate) await saveTemplate(state.user.uid, "ot", draft.otTemplate);
+    if (draft.jobPicked) await rememberFolder("job", draft.job);
+  } catch {
+    state.folders = previous;
+    return "Chưa lưu được. Kiểm tra mạng rồi bấm Lưu lại.";
+  }
+  state.settings = next;
+  state.claimTemplate = draft.claimTemplate || state.claimTemplate;
+  state.otTemplate = draft.otTemplate || state.otTemplate;
+  paintFolderStatus();
+  paintOtIdentity();
+  if (draft.csaFiles.length) {
+    try {
+      const result = await syncCsaFiles(draft.csaFiles, state.folders.csa, onProgress);
+      setStatus("claim-status", "Đã đồng bộ " + result.copied + " report mới trong " + result.total + " report CSA.", "ok");
+    } catch {
+      return "Đã lưu cấu hình nhưng chưa copy hết report CSA. Bấm Lưu để thử lại.";
+    }
+  }
+  return "";
 }
 
 function paintOtIdentity() {
@@ -1220,6 +1241,7 @@ async function exportOt(printAfter, forms) {
   if (printAfter && !confirm("Xuất và in " + batch.files.length + " file?")) return;
   const expectedDate = await askExpectedDate();
   if (!expectedDate) return;
+  if (state.folders.job) await bindJob(state.folders.job, true);
   const template = await currentOtTemplate();
   const issue = await otTemplateIssue(template);
   if (issue) {
@@ -1332,7 +1354,6 @@ async function enterApp(user) {
       state.folders.csa = null;
     }
   }
-  state.folders.ot = await restoreFolder("ot");
   $("auth-screen").classList.add("hidden");
   $("app-screen").classList.remove("hidden");
   $("who").textContent = state.login || user.email;
@@ -1618,8 +1639,8 @@ function bind() {
   $("btn-help").onclick = () => showPopup("Hướng dẫn", `
     <ol>
       <li>Đăng ký hoặc đăng nhập bằng tên và mật khẩu. Mỗi lần mở lại trang hoặc refresh phải đăng nhập lại.</li>
-      <li>Mở Cấu hình, điền thông tin, chọn thư mục lưu rồi nhập đủ đường dẫn thư mục đó. App hiện đường dẫn lưu report, lưu CSA và lưu OT. Nhập tên tài khoản Windows để hiện đường dẫn CSA gốc, rồi bấm Chọn thư mục CSA gốc và chọn ServiceAssignments. Nút Xóa setting xóa cấu hình và cache thư mục của tài khoản đang đăng nhập. Lịch sử vẫn giữ.</li>
-      <li>Tab Claim công tác: bấm Lấy ngày để đọc ngày claim cuối trong Claim_form, bấm Chạy. Nếu thư mục lưu CSA chưa có report, xác nhận đường dẫn CSA gốc rồi chọn ServiceAssignments. App copy PDF sang thư mục lưu CSA, quét bản copy, xem trước, rồi Xác nhận xuất. Có report mới thì vào Cấu hình chọn lại thư mục CSA gốc. File claim lưu trong Claim_form. Nếu thư mục ngày đã có, app đổi tên thư mục cũ thành tên cũ_backup ngày xuất.</li>
+      <li>Mở Cấu hình. Nhập tên tài khoản Windows để có đường dẫn CSA gốc, bấm Chọn CSA gốc rồi dán đường dẫn đó vào ô Folder. Bấm Chọn nơi lưu để chọn thư mục lưu file xuất. App hiện ba đường dẫn chứa report, CSA đồng bộ và OT, sửa được nhưng phải nằm trong nơi lưu. Chọn Template Claim và Template OT để app tự điền thông tin, hoặc điền tay. Bấm Lưu ở đầu hoặc cuối trang. Nút Xóa setting xóa cấu hình của tài khoản đang đăng nhập, lịch sử vẫn giữ.</li>
+      <li>Tab Claim công tác: bấm Lấy ngày để đọc ngày claim cuối. Không có ngày cũ thì app chọn ngày đầu tháng này, hoặc đầu tháng trước nếu hôm nay trước ngày 5. Bấm Chạy, chọn CSA gốc để đồng bộ report mới, hoặc quét bản đã đồng bộ. Xem trước rồi Xác nhận xuất. Nếu thư mục ngày đã có, app đổi tên thư mục cũ thành tên cũ_backup ngày xuất.</li>
       <li>Tab OT Claim: nhập ca, xem trước, xuất PDF.</li>
       <li>Khi xuất Job hoặc OT, nhập ngày dự kiến nhận. Tab Theo dõi xem Tổng chờ nhận, Quá hạn, Đã nhận. Bấm khoản để ghi đợt nhận.</li>
       <li>Trong lúc Chạy hoặc xuất, dòng trạng thái hiện đang làm gì. Xong thì hiện kết quả. File đã lưu vào thư mục thì hiện đường dẫn. Excel đã lưu có nút Xem. PDF đã lưu thì Xem và In từ file trong thư mục. Chỉ khi không ghi được thư mục mới bấm Tải.</li>
@@ -1637,24 +1658,19 @@ function bind() {
   $("btn-export").onclick = exportClaim;
   $("btn-last-date").onclick = async () => {
     const claimDir = await readyClaimFolder();
-    if (!claimDir) {
-      alert("Chưa đọc được thư mục Claim_form. Chọn lại thư mục lưu trong Cấu hình.");
-      return;
-    }
     const location = normalizeLocation(state.settings.LOCATION) || "HCM";
-    const city = await findClaimDates(claimDir, location);
-    const tinh = await findClaimDates(claimDir, "TINH");
-    if (!city.length && !tinh.length) {
-      alert("Không thấy ngày claim trong Claim_form.");
-      return;
+    const fallback = formatClaimDate(fallbackClaimDate());
+    const missing = [];
+    for (const [tag, id, label] of [[location, "city-date", location], ["TINH", "province-date", "tỉnh"]]) {
+      const last = (await findClaimDates(claimDir, tag)).pop();
+      if (!last) missing.push(label);
+      writeDateValue(id, last ? last.slice(6, 8) + "/" + last.slice(4, 6) + "/" + last.slice(0, 4) : fallback);
     }
-    if (city.length) {
-      const last = city[city.length - 1];
-      writeDateValue("city-date", last.slice(6, 8) + "/" + last.slice(4, 6) + "/" + last.slice(0, 4));
-    }
-    if (tinh.length) {
-      const last = tinh[tinh.length - 1];
-      writeDateValue("province-date", last.slice(6, 8) + "/" + last.slice(4, 6) + "/" + last.slice(0, 4));
+    if (missing.length) {
+      const reason = claimDir ? "Không thấy ngày claim cũ của " : "Chưa đọc được thư mục report, nên chưa có ngày của ";
+      setStatus("claim-status", reason + missing.join(" và ") + ". Đã chọn tạm " + fallback + ", sửa lại nếu cần.", "bad");
+    } else {
+      setStatus("claim-status", "Đã lấy ngày claim cuối.", "ok");
     }
   };
   $("btn-manual").onclick = () => openManualPopup();

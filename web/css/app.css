@@ -75,6 +75,8 @@ input.w-text, select.w-text, label.field input.w-text, label.field select.w-text
 input.w-wide, label.field input.w-wide { width: 28rem; }
 label.field:has(input.w-path) { width: min(40rem, 100%); }
 input.w-path, label.field input.w-path { width: 100%; }
+.path-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.path-row input { flex: 1 1 20rem; min-width: 0; }
 .fields {
   display: flex;
   flex-wrap: wrap;
