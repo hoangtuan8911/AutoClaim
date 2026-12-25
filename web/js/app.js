@@ -1389,7 +1389,7 @@ async function exportOt(printAfter, forms) {
 }
 
 async function enterApp(user) {
-  const loading = Promise.all([loadAccountData(user.uid), restoreFolder("job")]);
+  const loading = Promise.all([loadAccountData(user.uid), restoreFolder("job").catch(() => null)]);
   loading.catch(() => {});
   const status = await accountStatus(user.uid);
   if (status.disabled) {
@@ -1398,6 +1398,7 @@ async function enterApp(user) {
     return;
   }
   state.user = user;
+  state.login = state.login || status.profile.login || user.email.split("@")[0];
   state.display = status.profile.display || state.login;
   $("auth-screen").classList.add("hidden");
   $("change-screen").classList.toggle("hidden", !status.mustChange);
@@ -1815,6 +1816,7 @@ function bind() {
       state.login = result.login;
       await withProcessing("Đang tải dữ liệu tài khoản...", () => enterApp(result.user));
       $("auth-password").value = "";
+      if (result.notRemembered) alert("Đã đăng nhập, nhưng trình duyệt không lưu được phiên này. Lần sau mở trang phải đăng nhập lại.");
     } catch {
       $("auth-error").textContent = "Chưa tải được dữ liệu tài khoản. Kiểm tra mạng rồi thử lại.";
     } finally {
@@ -1942,7 +1944,7 @@ async function boot() {
       await withProcessing("Đang mở lại phiên đăng nhập...", async () => {
         const session = await restoredSession;
         if (!session) return;
-        state.login = session.login;
+        state.login = "";
         await enterApp(session.user);
       });
     } catch {
