@@ -27,12 +27,10 @@ export async function writeJson(path, data) {
 }
 
 export async function loadAccountData(uid) {
-  const [settings, claimHistory, otHistory, claimTemplate, otTemplate] = await Promise.all([
+  const [settings, claimHistory, otHistory] = await Promise.all([
     readJson("autoclaim/settings/" + uid, null),
     readJson("autoclaim/claim_history/" + uid, []),
     readJson("autoclaim/ot_history/" + uid, []),
-    readJson("autoclaim/templates/" + uid + "/claim", null),
-    readJson("autoclaim/templates/" + uid + "/ot", null),
   ]);
   let tracking = [];
   let trackingError = "";
@@ -46,8 +44,6 @@ export async function loadAccountData(uid) {
     settings,
     claimHistory: Array.isArray(claimHistory) ? claimHistory : [],
     otHistory: Array.isArray(otHistory) ? otHistory : [],
-    claimTemplate,
-    otTemplate,
     tracking,
     trackingError,
   };
@@ -63,10 +59,6 @@ export async function saveClaimHistory(uid, items) {
 
 export async function saveOtHistory(uid, items) {
   await writeJson("autoclaim/ot_history/" + uid, items);
-}
-
-export async function saveTemplate(uid, kind, fileRecord) {
-  await writeJson("autoclaim/templates/" + uid + "/" + kind, fileRecord);
 }
 
 export async function clearTemplate(uid, kind) {

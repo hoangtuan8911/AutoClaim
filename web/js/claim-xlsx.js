@@ -1,6 +1,9 @@
 import { CLAIM_SHEET, STAFF_PREFIX, ACCOUNT_PREFIX, BANK_PREFIX, BRANCH_PREFIX, formatStaffName, parseClaimDate } from "./claim-logic.js";
 import { loadZip, xmlDoc, xmlText, localName, childrenByName, allByName } from "./zip-xml.js";
 
+// Rows 13 to 44 of the claim form; row 45 holds the totals.
+export const CLAIM_ROW_LIMIT = 32;
+
 function colRow(ref) {
   const match = /^([A-Z]+)(\d+)$/.exec(ref || "");
   if (!match) return null;
@@ -238,6 +241,7 @@ export async function claimSheetFormula(bytes, rowNumber, colNumber) {
 }
 
 export async function fillClaimWorkbook(templateBytes, settings, rows, isTinh, allowance) {
+  if (rows.length > CLAIM_ROW_LIMIT) throw new Error("Mẫu claim chỉ chứa " + CLAIM_ROW_LIMIT + " dòng.");
   const zip = await loadZip(templateBytes);
   const sheetPath = await sheetPathForClaim(zip);
   if (!sheetPath) throw new Error("File template không có sheet " + CLAIM_SHEET + ".");

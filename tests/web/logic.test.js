@@ -430,6 +430,16 @@ describe("templates", () => {
     expect(await claimSheetFormula(reused, 14, 10)).toBe("SUM(C14:I14)");
   });
 
+  it("fits 32 claim rows and refuses more", async () => {
+    const person = { STAFF_NAME_VI: "A", STAFF_NAME_EN: "B", EMP_CODE: "1", ACCOUNT: "9", BANK: "V", BRANCH: "H" };
+    const rows = Array.from({ length: 33 }, (_, index) => ({ date: "01/12/2026", company: "Cty " + index, state: "Dong Nai" }));
+    const blank = new Uint8Array(readFileSync("web/templates/Template_Claim.xlsx"));
+    const filled = await fillClaimWorkbook(blank, person, rows.slice(0, 32), true, 100000);
+    expect(await claimSheetValue(filled, 44, 2)).toBe("Cty 31 - Dong Nai");
+    expect(await claimSheetValue(filled, 47, 10)).toBe("3200000");
+    await expect(fillClaimWorkbook(blank, person, rows, true, 100000)).rejects.toThrow("32 dòng");
+  });
+
   it("reads the OT identity from the template", async () => {
     const template = new Uint8Array(readFileSync("web/templates/OT Form.docx"));
     expect(await readOtTemplateFields(template)).toEqual({
