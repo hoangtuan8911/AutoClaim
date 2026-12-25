@@ -5,7 +5,7 @@ import {
   chooseSaveMode, rememberClaimExport, textFromPdfItems, sortClaimRows, previewGroups,
   rowsForExport, manualAmountTotal, previewRowsForTag,
   manualCostType, manualInvoiceText, manualRowEmpty, manualRowProblems, manualTypeIdFromAmounts, claimExcelName, claimPdfName,
-  csaLinkPath, csaLinkBat, jobPathFromOutput, shouldCopyPdf, defaultSettings, backupFolderName,
+  csaLinkPath, csaLinkBat, jobPathFromOutput, shouldCopyPdf, defaultSettings, backupFolderName, fieldsFromClaimTemplate,
 } from "../../web/js/claim-logic.js";
 import {
   calculate, buildReason, clockIssue, TIME_CHOICES, endDateForCount, rememberOtExport, parseDate,
@@ -178,6 +178,14 @@ describe("other costs", () => {
     expect(shouldCopyPdf(20, 10)).toBe(true);
     expect(shouldCopyPdf(10, 10)).toBe(false);
     expect(shouldCopyPdf(10, 20)).toBe(false);
+    expect(fieldsFromClaimTemplate("Nhân viên/ Staff name:  Lại Hoàng Tuấn (Nick Lai)", "10029065", "Số Tài khoản/Account Number: 123", "Ngân hàng/Bank Name: VCB", "Chi nhánh/Branch: HCM")).toEqual({
+      STAFF_NAME_VI: "Lại Hoàng Tuấn",
+      STAFF_NAME_EN: "Nick Lai",
+      EMP_CODE: "10029065",
+      ACCOUNT: "123",
+      BANK: "VCB",
+      BRANCH: "HCM",
+    });
   });
 
   it("builds the CSA link next to the claim folder", () => {

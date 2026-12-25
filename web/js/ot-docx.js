@@ -91,6 +91,21 @@ function writeTimeRows(slots, rows) {
   });
 }
 
+export async function readOtTemplateFields(bytes) {
+  const zip = await loadZip(bytes);
+  const text = allByName(xmlDoc(await zip.file("word/document.xml").async("string")), "t").map((node) => node.textContent || "").join("").replace(/\s+/g, " ");
+  const grab = (label, next) => {
+    const match = new RegExp(label + "\\s*(.*?)\\s*" + next).exec(text);
+    return match ? match[1].trim() : "";
+  };
+  return {
+    OT_REQUEST_BY: grab("Request by", "Position"),
+    OT_POSITION: grab("Position", "Department"),
+    OT_DEPARTMENT: grab("Department", "Manager|Request date|Date"),
+    OT_MANAGER: grab("Manager", "Request date|Date|Reason"),
+  };
+}
+
 export async function otTemplateIssue(bytes) {
   if (!bytes) return "Chưa có mẫu OT Form.docx.";
   try {

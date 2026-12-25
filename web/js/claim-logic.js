@@ -99,6 +99,19 @@ export function formatStaffName(vietnamese, english) {
   return vi || en;
 }
 
+export function fieldsFromClaimTemplate(staffText, codeText, accountText, bankText, branchText) {
+  const staff = String(staffText || "").replace(STAFF_PREFIX, "").trim();
+  const match = /^(.*?)\s*\((.*)\)\s*$/.exec(staff);
+  return {
+    STAFF_NAME_VI: match ? match[1].trim() : staff,
+    STAFF_NAME_EN: match ? match[2].trim() : "",
+    EMP_CODE: String(codeText || "").trim(),
+    ACCOUNT: String(accountText || "").replace(ACCOUNT_PREFIX, "").trim(),
+    BANK: String(bankText || "").replace(BANK_PREFIX, "").trim(),
+    BRANCH: String(branchText || "").replace(BRANCH_PREFIX, "").trim(),
+  };
+}
+
 export function employeeCodeForEnglishName(english) {
   const key = String(english || "").split(/\s+/).filter(Boolean).join(" ").toLowerCase();
   return key === "nick lai" ? "10029065" : null;
