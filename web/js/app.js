@@ -7,10 +7,10 @@ import {
   folderLeafName, jobPathFromOutput, backupFolderName, fieldsFromClaimTemplate,
   looksLikeClaimFolder, csaSourcePath, isCsaDestPath,
   csaRelativePath, csaFilesToScan, serviceDateRecord, knownOldReport, relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate,
-  fieldProblems, todayStamp, minuteStamp, newerFolderNames, PDF_DATE_FORMATS,
+  ADMIN_LOGIN, RESET_PASSWORD, fieldProblems, todayStamp, minuteStamp, newerFolderNames, PDF_DATE_FORMATS,
 } from "./claim-logic.js";
 import {
-  parseDate, parseClock, combine, calculate, batchFiles, buildReason, clockIssue,
+  parseDate, parseClock, combine, calculate, batchFiles, buildReason, clockIssue, tidyClock,
   TIME_CHOICES, BREAK_CHOICES, parseDateList, endDateForCount, spanDayCount,
   rememberOtExport, formatDate, DEFAULT_BREAK, dateKey,
   holidayColumns, addHoliday, removeHoliday, holidayChip,
@@ -20,8 +20,9 @@ import {
   applyJobReceipt, applyOtReceipt, jobReceived, jobWaiting, otReceivedHours, otWaitingHours,
   needsMore, isOverdue, waitingTotals, viewItems, closeNote, REASONS,
 } from "./track-logic.js";
-import { watchAuth, registerAccount, loginAccount, logoutAccount, restoredSession, hasRememberedLogin } from "./auth.js";
-import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, clearTemplate, saveTracking, warmDatabase } from "./store.js";
+import { watchAuth, registerAccount, loginAccount, logoutAccount, restoredSession, hasRememberedLogin, accountStatus, replaceResetPassword } from "./auth.js";
+import { listAccounts, resetAccount, deleteAccount } from "./admin.js";
+import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, clearTemplate, saveTracking, saveProfile, permissionDenied, warmDatabase } from "./store.js";
 import {
   supportsFolders, pickFolder, pickFiles, browseFolder, rememberFolder, readServiceDates, rememberServiceDates, restoreFolder, getNestedDirectory, ensurePermission,
   findClaimDates, getDirectory, writeFile, fileExists, downloadBytes, listChildNames, readSavedFile,
@@ -35,6 +36,7 @@ import { convertDocxToPdf, pdfLooksValid } from "./ot-pdf.js";
 const state = {
   user: null,
   login: "",
+  display: "",
   settings: defaultSettings(),
   settingsDirty: false,
   claimHistory: [],
@@ -752,6 +754,7 @@ function settingsFormHtml() {
         <button type="button" class="btn-danger" id="clear-settings">Xóa setting</button>
       </div>
       <p data-settings-status class="note"></p>
+      <label class="field">Tên hiển thị <input id="set-display" class="w-text" maxlength="40" value="${escapeHtml(state.display)}"></label>
       <label class="field">Khu vực
         <select id="set-location" class="w-short"><option value="">Chọn</option><option ${s.LOCATION === "HCM" ? "selected" : ""}>HCM</option><option ${s.LOCATION === "HN" ? "selected" : ""}>HN</option></select>
       </label>
@@ -1068,6 +1071,12 @@ async function saveSettingsDraft(draft, onProgress) {
     }
   }
   try {
+    const display = $("set-display").value.trim() || state.login;
+    if (display !== state.display) {
+      await saveProfile(state.user.uid, { login: state.login, display });
+      state.display = display;
+      $("who").textContent = display;
+    }
     await saveSettings(state.user.uid, next);
     if (draft.jobPicked) await rememberFolder("job", draft.job);
   } catch {
@@ -1089,6 +1098,57 @@ function paintOtIdentity() {
   $("ot-identity").textContent = [s.OT_REQUEST_BY, s.OT_POSITION, s.OT_DEPARTMENT, s.OT_MANAGER].filter(Boolean).join(" · ");
 }
 
+const CLOCK_LABELS = { start_time: "Giờ bắt đầu", end_time: "Giờ kết thúc", break_time: "Break time" };
+
+function clockBoxHtml(key, value) {
+  return `<span class="combo"><input data-k="${key}" class="w-time" autocomplete="off" aria-label="${CLOCK_LABELS[key]}" value="${escapeHtml(value)}"><button type="button" tabindex="-1" aria-label="Chọn ${CLOCK_LABELS[key]}">▾</button><span class="combo-list hidden"></span></span>`;
+}
+
+// Bound before the form's own change listener, so the form stores the tidied text.
+function bindClockBox(box) {
+  const input = box.querySelector("input");
+  const list = box.querySelector(".combo-list");
+  const choices = input.dataset.k === "break_time" ? BREAK_CHOICES : TIME_CHOICES;
+  const mark = () => {
+    const issue = clockIssue(input.value, choices);
+    input.classList.toggle("bad", Boolean(issue));
+    input.title = issue;
+  };
+  const close = () => list.classList.add("hidden");
+  const open = () => {
+    list.innerHTML = choices.map((item) => "<span class='combo-item" + (item === input.value ? " picked" : "") + "'>" + item + "</span>").join("");
+    list.classList.remove("hidden");
+    const picked = list.querySelector(".picked");
+    if (picked) list.scrollTop = picked.offsetTop - 60;
+  };
+  input.addEventListener("change", () => {
+    input.value = tidyClock(input.value);
+    mark();
+  });
+  input.addEventListener("click", open);
+  input.addEventListener("input", close);
+  input.addEventListener("blur", close);
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") close();
+    if (event.key === "ArrowDown") open();
+  });
+  // mousedown would take the focus away and close the list before the click lands.
+  box.querySelector("button").onmousedown = (event) => {
+    event.preventDefault();
+    if (!list.classList.contains("hidden")) return close();
+    input.focus();
+    open();
+  };
+  list.onmousedown = (event) => {
+    event.preventDefault();
+    if (!event.target.classList.contains("combo-item")) return;
+    input.value = event.target.textContent;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    close();
+  };
+  mark();
+}
+
 function renderOtForms() {
   const host = $("ot-forms");
   host.innerHTML = "";
@@ -1103,18 +1163,19 @@ function renderOtForms() {
         <input data-k="day_count" class="w-time" value="${form.day_count}" size="3">
       </div>
       <div class="fields">
-        <label class="field">Bắt đầu <span class="pair"><input data-k="start_date" class="w-date" type="date" value="${toIsoDate(form.start_date)}"><input data-k="start_time" class="w-time" value="${form.start_time}"></span></label>
-        <label class="field">Kết thúc <span class="pair"><input data-k="end_date" class="w-date" type="date" value="${toIsoDate(form.end_date)}"><input data-k="end_time" class="w-time" value="${form.end_time}"></span></label>
+        <div class="field">Bắt đầu <span class="pair"><input data-k="start_date" class="w-date" type="date" value="${toIsoDate(form.start_date)}">${clockBoxHtml("start_time", form.start_time)}</span></div>
+        <div class="field">Kết thúc <span class="pair"><input data-k="end_date" class="w-date" type="date" value="${toIsoDate(form.end_date)}">${clockBoxHtml("end_time", form.end_time)}</span></div>
       </div>
       <label class="field">Job <input data-k="job" class="w-wide" value="${form.job}"></label>
       <label class="field">Customer <input data-k="customer" class="w-wide" value="${form.customer}"></label>
       <label class="field">WO <input data-k="wo" class="w-text" value="${form.wo}"></label>
-      <label class="field">Break time <input data-k="break_time" class="w-time" value="${form.break_time}"></label>
+      <div class="field">Break time ${clockBoxHtml("break_time", form.break_time)}</div>
       <div class="row">
         <button type="button" class="btn-accent" data-copy ${index === 0 ? "disabled" : ""}>Copy từ form trước</button>
         <button type="button" class="btn-danger" data-del ${state.otForms.length === 1 ? "disabled" : ""}>Xóa</button>
         <button type="button" class="btn-run" data-export-one>Xuất PDF</button>
       </div>`;
+    card.querySelectorAll(".combo").forEach(bindClockBox);
     card.querySelectorAll("[data-k]").forEach((input) => {
       input.addEventListener("change", () => {
         form[input.dataset.k] = input.type === "date" ? fromIsoDate(input.value) : input.value;
@@ -1319,8 +1380,20 @@ async function exportOt(printAfter, forms) {
 }
 
 async function enterApp(user) {
+  const loading = Promise.all([loadAccountData(user.uid), restoreFolder("job")]);
+  loading.catch(() => {});
+  const status = await accountStatus(user.uid);
+  if (status.disabled) {
+    await logoutAccount();
+    $("auth-error").textContent = "Tài khoản đã bị xóa hoặc vừa được reset mật khẩu. Đăng nhập lại.";
+    return;
+  }
   state.user = user;
-  const [data, job] = await Promise.all([loadAccountData(user.uid), restoreFolder("job")]);
+  state.display = status.profile.display || state.login;
+  $("auth-screen").classList.add("hidden");
+  $("change-screen").classList.toggle("hidden", !status.mustChange);
+  if (status.mustChange) return;
+  const [data, job] = await loading;
   state.settings = mergeSettings(defaultSettings(), data.settings || {});
   state.claimHistory = data.claimHistory;
   state.otHistory = data.otHistory;
@@ -1337,14 +1410,55 @@ async function enterApp(user) {
       state.folders.claim = null;
     }
   }
-  $("auth-screen").classList.add("hidden");
   $("app-screen").classList.remove("hidden");
-  $("who").textContent = "(" + (state.login || user.email) + ")";
+  $("who").textContent = state.display;
+  $("btn-admin").classList.toggle("hidden", state.login !== ADMIN_LOGIN);
   paintFolderStatus();
   paintOtIdentity();
   renderOtForms();
   applyScopeLock();
-  if (!setupComplete(state.settings)) openSettings();
+  if (setupComplete(state.settings)) return;
+  if (state.login === ADMIN_LOGIN) openAccounts();
+  else openSettings();
+}
+
+async function openAccounts() {
+  showPopup("Quản lý tài khoản", "<p>Đang tải...</p>");
+  $("popup").querySelector(".popup").classList.add("popup-wide");
+  let accounts;
+  try {
+    accounts = await withProcessing("Đang tải danh sách tài khoản...", listAccounts);
+  } catch (error) {
+    $("popup-body").innerHTML = "<p class='skip'>" + (permissionDenied(error)
+      ? "Firebase chưa cho tài khoản này quyền quản trị. Publish rules mới trong Realtime Database rồi mở lại."
+      : "Chưa tải được danh sách. Kiểm tra mạng rồi mở lại.") + "</p>";
+    return;
+  }
+  $("popup-body").innerHTML = "<p>Có <strong>" + accounts.length + "</strong> tài khoản.</p><table><thead><tr><th>#</th><th>Tên hiển thị</th><th>Tên đăng nhập</th><th>Tình trạng</th><th></th></tr></thead><tbody>"
+    + accounts.map((account, index) => "<tr><td>" + (index + 1) + "</td><td>" + escapeHtml(account.display) + "</td><td>" + escapeHtml(account.login) + "</td><td>"
+      + (account.login === ADMIN_LOGIN ? "Quản trị" : account.mustChange ? "Chờ đổi mật khẩu" : "Đang dùng") + "</td><td>"
+      + (account.login === ADMIN_LOGIN ? "" : "<button type='button' class='btn-accent' data-reset='" + index + "'>Reset mật khẩu</button> <button type='button' class='btn-danger' data-remove='" + index + "'>Xóa</button>")
+      + "</td></tr>").join("") + "</tbody></table>";
+  const act = async (question, text, work) => {
+    if (!confirm(question)) return;
+    try {
+      await withProcessing(text, work);
+    } catch {
+      alert("Chưa làm được. Kiểm tra mạng và quyền quản trị rồi thử lại.");
+      return;
+    }
+    await openAccounts();
+  };
+  $("popup-body").querySelectorAll("[data-reset]").forEach((button) => {
+    const account = accounts[Number(button.dataset.reset)];
+    button.onclick = () => act("Reset mật khẩu của " + account.login + " về " + RESET_PASSWORD + "?\nNgười dùng phải đổi mật khẩu khi đăng nhập. Cấu hình và lịch sử vẫn giữ.",
+      "Đang reset mật khẩu...", () => resetAccount(account));
+  });
+  $("popup-body").querySelectorAll("[data-remove]").forEach((button) => {
+    const account = accounts[Number(button.dataset.remove)];
+    button.onclick = () => act("Xóa tài khoản " + account.login + " (" + account.display + ")?\nCấu hình, lịch sử và khoản theo dõi bị xóa hết. Không khôi phục được.",
+      "Đang xóa tài khoản...", () => deleteAccount(account));
+  });
 }
 
 function showMainTab(name) {
@@ -1650,11 +1764,13 @@ function bind() {
   $("tab-login").onclick = () => {
     state.authMode = "login";
     $("confirm-wrap").classList.add("hidden");
+    $("display-wrap").classList.add("hidden");
     $("auth-submit").textContent = "Đăng nhập";
   };
   $("tab-register").onclick = () => {
     state.authMode = "register";
     $("confirm-wrap").classList.remove("hidden");
+    $("display-wrap").classList.remove("hidden");
     $("auth-submit").textContent = "Đăng ký";
   };
   $("auth-submit").onclick = async () => {
@@ -1667,7 +1783,7 @@ function bind() {
     button.disabled = true;
     try {
       const result = await withProcessing(registering ? "Đang tạo tài khoản..." : "Đang đăng nhập...", () => (registering
-        ? registerAccount(login, password, $("auth-confirm").value, remember)
+        ? registerAccount(login, password, $("auth-confirm").value, remember, $("auth-display").value)
         : loginAccount(login, password, remember)));
       if (!result.ok) {
         $("auth-error").textContent = result.message;
@@ -1686,13 +1802,32 @@ function bind() {
     if (state.settingsDirty && !confirm("Cấu hình chưa lưu. Đăng xuất?")) return;
     await withProcessing("Đang đăng xuất...", logoutAccount);
   };
+  $("change-logout").onclick = () => withProcessing("Đang đăng xuất...", logoutAccount);
+  $("change-submit").onclick = async () => {
+    const button = $("change-submit");
+    button.disabled = true;
+    try {
+      const problem = await withProcessing("Đang đổi mật khẩu...", () => replaceResetPassword($("change-password").value, $("change-confirm").value));
+      $("change-error").textContent = problem;
+      if (problem) return;
+      $("change-password").value = "";
+      $("change-confirm").value = "";
+      await withProcessing("Đang tải dữ liệu tài khoản...", () => enterApp(state.user));
+    } catch {
+      $("change-error").textContent = "Đã đổi mật khẩu nhưng chưa tải được dữ liệu. Tải lại trang rồi đăng nhập bằng mật khẩu mới.";
+    } finally {
+      button.disabled = false;
+    }
+  };
+  $("btn-admin").onclick = openAccounts;
   $("btn-help").onclick = () => showPopup("Hướng dẫn", `
     <ol>
       <li>Đăng ký hoặc đăng nhập bằng tên và mật khẩu. Tick Ghi nhớ đăng nhập thì lần sau mở trang không phải nhập lại, chỉ nên dùng trên máy của mình. Không tick thì mở lại trang phải đăng nhập lại.</li>
+      <li>Quên mật khẩu thì nhờ người quản trị reset. Đăng nhập bằng 12345678 rồi app bắt đặt mật khẩu mới. Tên hiển thị sửa trong Cấu hình (nút bánh răng).</li>
       <li>Mở Cấu hình. Nhập tên tài khoản Windows để có đường dẫn CSA gốc, bấm Chọn CSA gốc rồi Ctrl+V vào ô Folder (app đã copy sẵn đường dẫn). Bấm Chọn nơi lưu để chọn thư mục lưu file xuất. App hiện hai đường dẫn chứa report và OT, sửa được nhưng phải nằm trong nơi lưu. Chọn Template Claim và Template OT để app đọc thông tin và tự điền, hoặc điền tay. File xuất luôn theo mẫu chuẩn của app. Bấm Lưu ở đầu hoặc cuối trang. Nút Xóa setting xóa cấu hình của tài khoản đang đăng nhập, lịch sử vẫn giữ.</li>
-      <li>Tab Claim công tác: bấm Lấy ngày để đọc ngày claim cuối. Không có ngày cũ thì app chọn ngày đầu tháng này, hoặc đầu tháng trước nếu hôm nay trước ngày 5. Bấm Chạy, chọn CSA gốc, app đọc report sau ngày claim cuối. Bấm Chạy lại khi chưa tải lại trang thì có thể quét lại thư mục vừa chọn. Xem trước rồi Xác nhận xuất. Nếu thư mục ngày đã có, app đổi tên thư mục cũ thành tên cũ_backup kèm ngày giờ xuất (ví dụ 20261225_backup202612251753), không xóa.</li>
-      <li>Tab OT Claim: nhập ca, xem trước, xuất PDF.</li>
-      <li>Khi xuất Job hoặc OT, nhập ngày dự kiến nhận. Tab Theo dõi xem Tổng chờ nhận, Quá hạn, Đã nhận. Bấm Ghi nhận: app điền sẵn đủ số tiền còn chờ. Nhận thiếu thì sửa số tiền, app mới hỏi lý do, có chờ nhận thêm không và ngày dự kiến. Claim bị từ chối thì bấm Xóa để bỏ khoản chờ nhận. Nút Lịch sử ở tab Claim và OT cũng xóa được từng mục.</li>
+      <li>Tab Claim Công Tác: bấm Lấy ngày để đọc ngày claim cuối. Không có ngày cũ thì app chọn ngày đầu tháng này, hoặc đầu tháng trước nếu hôm nay trước ngày 5. Bấm Chạy, chọn CSA gốc, app đọc report sau ngày claim cuối. Bấm Chạy lại khi chưa tải lại trang thì có thể quét lại thư mục vừa chọn. Xem trước rồi Xác nhận xuất. Nếu thư mục ngày đã có, app đổi tên thư mục cũ thành tên cũ_backup kèm ngày giờ xuất (ví dụ 20261225_backup202612251753), không xóa.</li>
+      <li>Tab Claim OT: nhập ca, xem trước, xuất PDF. Giờ chọn trong danh sách hoặc gõ tay: gõ 10 thành 10:00, 730 thành 07:30. Giờ sai hoặc không theo bước 15 phút thì ô tô đỏ.</li>
+      <li>Khi xuất Job hoặc OT, nhập ngày dự kiến nhận. Tab Theo dõi xem Tổng chờ nhận, Quá hạn, Đã nhận. Bấm Ghi nhận: app điền sẵn đủ số tiền còn chờ. Nhận thiếu thì sửa số tiền, app mới hỏi lý do, có chờ nhận thêm không và ngày dự kiến. Claim bị từ chối thì bấm Xóa để bỏ khoản chờ nhận. Nút Lịch sử ở tab Claim Công Tác và Claim OT cũng xóa được từng mục.</li>
       <li>Trong lúc Chạy hoặc xuất, dòng trạng thái hiện đang làm gì. Xong thì hiện kết quả. File đã lưu vào thư mục thì hiện đường dẫn. Excel đã lưu có nút Xem. PDF đã lưu thì Xem và In từ file trong thư mục. Mở thư mục hiện hộp thoại Windows ngay tại thư mục đã lưu, chọn file để mở. Chỉ khi không ghi được thư mục mới bấm Tải.</li>
     </ol>`);
   $("btn-settings").onclick = openSettings;
@@ -1756,7 +1891,7 @@ function bind() {
   document.addEventListener("keydown", async (event) => {
     if (event.ctrlKey && event.altKey && event.key.toLowerCase() === "t") {
       event.preventDefault();
-      const files = ["index.html", "css/app.css", "js/app.js", "js/claim-logic.js", "js/ot-logic.js", "js/track-logic.js", "js/auth.js", "js/store.js"];
+      const files = ["index.html", "css/app.css", "js/app.js", "js/claim-logic.js", "js/ot-logic.js", "js/track-logic.js", "js/auth.js", "js/admin.js", "js/store.js"];
       const chunks = [];
       for (const file of files) chunks.push("/* " + file + " */\n" + await (await fetch(file)).text());
       showPopup("Source app web", "<pre class='source'></pre>");
@@ -1791,6 +1926,8 @@ async function boot() {
   await restoredSession.catch(() => null);
   watchAuth(async (user) => {
     if (user) return;
+    hidePopup();
+    $("change-screen").classList.add("hidden");
     $("app-screen").classList.add("hidden");
     $("auth-screen").classList.remove("hidden");
     state.user = null;

@@ -1,0 +1,62 @@
+{
+  "rules": {
+    "autoclaim": {
+      "logins": {
+        "$login": {
+          ".read": true,
+          ".write": "(auth != null && auth.token.email === 'admin@autoclaim.local') || (auth != null && !root.child('autoclaim/disabled/' + auth.uid).exists() && newData.exists() && (!data.exists() || data.child('_json').val() === '{\"gone\":true}') && (newData.val() === auth.uid || newData.child('_json').val().contains('\"uid\":\"' + auth.uid + '\"')))"
+        }
+      },
+      "users": {
+        ".read": "auth != null && auth.token.email === 'admin@autoclaim.local'",
+        "$uid": {
+          ".read": "(auth != null && auth.token.email === 'admin@autoclaim.local') || (auth != null && auth.uid === $uid && !root.child('autoclaim/disabled/' + auth.uid).exists())",
+          ".write": "(auth != null && auth.token.email === 'admin@autoclaim.local') || (auth != null && auth.uid === $uid && !root.child('autoclaim/disabled/' + auth.uid).exists())"
+        }
+      },
+      "settings": {
+        "$uid": {
+          ".read": "(auth != null && auth.token.email === 'admin@autoclaim.local') || (auth != null && auth.uid === $uid && !root.child('autoclaim/disabled/' + auth.uid).exists())",
+          ".write": "(auth != null && auth.token.email === 'admin@autoclaim.local') || (auth != null && auth.uid === $uid && !root.child('autoclaim/disabled/' + auth.uid).exists())"
+        }
+      },
+      "claim_history": {
+        "$uid": {
+          ".read": "(auth != null && auth.token.email === 'admin@autoclaim.local') || (auth != null && auth.uid === $uid && !root.child('autoclaim/disabled/' + auth.uid).exists())",
+          ".write": "(auth != null && auth.token.email === 'admin@autoclaim.local') || (auth != null && auth.uid === $uid && !root.child('autoclaim/disabled/' + auth.uid).exists())"
+        }
+      },
+      "ot_history": {
+        "$uid": {
+          ".read": "(auth != null && auth.token.email === 'admin@autoclaim.local') || (auth != null && auth.uid === $uid && !root.child('autoclaim/disabled/' + auth.uid).exists())",
+          ".write": "(auth != null && auth.token.email === 'admin@autoclaim.local') || (auth != null && auth.uid === $uid && !root.child('autoclaim/disabled/' + auth.uid).exists())"
+        }
+      },
+      "tracking": {
+        "$uid": {
+          ".read": "(auth != null && auth.token.email === 'admin@autoclaim.local') || (auth != null && auth.uid === $uid && !root.child('autoclaim/disabled/' + auth.uid).exists())",
+          ".write": "(auth != null && auth.token.email === 'admin@autoclaim.local') || (auth != null && auth.uid === $uid && !root.child('autoclaim/disabled/' + auth.uid).exists())"
+        }
+      },
+      "templates": {
+        "$uid": {
+          ".read": "(auth != null && auth.token.email === 'admin@autoclaim.local') || (auth != null && auth.uid === $uid && !root.child('autoclaim/disabled/' + auth.uid).exists())",
+          ".write": "(auth != null && auth.token.email === 'admin@autoclaim.local') || (auth != null && auth.uid === $uid && !root.child('autoclaim/disabled/' + auth.uid).exists())"
+        }
+      },
+      "must_change": {
+        ".read": "auth != null && auth.token.email === 'admin@autoclaim.local'",
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "(auth != null && auth.token.email === 'admin@autoclaim.local') || (auth != null && auth.uid === $uid && !newData.exists())"
+        }
+      },
+      "disabled": {
+        "$uid": {
+          ".read": "(auth != null && auth.token.email === 'admin@autoclaim.local') || (auth != null && auth.uid === $uid)",
+          ".write": "auth != null && auth.token.email === 'admin@autoclaim.local'"
+        }
+      }
+    }
+  }
+}

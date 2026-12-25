@@ -1,5 +1,5 @@
 import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-import { getDatabase, ref, get, set } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-database.js";
+import { getDatabase, ref, get, set, update } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-database.js";
 import { firebaseConfig } from "./firebase-config.js";
 
 function db() {
@@ -31,6 +31,23 @@ export async function writeJson(path, data) {
   await set(ref(db(), path), payload);
 }
 
+// All paths are saved together or not at all. null deletes a path.
+export async function writeTogether(values) {
+  await update(ref(db()), values);
+}
+
+export function packJson(data) {
+  return { _json: JSON.stringify(data) };
+}
+
+export async function readRaw(path) {
+  return (await get(ref(db(), path))).val();
+}
+
+export function permissionDenied(error) {
+  return /permission[_ ]denied/i.test((error?.code || "") + " " + (error?.message || ""));
+}
+
 export async function loadAccountData(uid) {
   let trackingError = "";
   const [settings, claimHistory, otHistory, tracking] = await Promise.all([
@@ -53,6 +70,10 @@ export async function loadAccountData(uid) {
 
 export async function saveSettings(uid, settings) {
   await writeJson("autoclaim/settings/" + uid, settings);
+}
+
+export async function saveProfile(uid, profile) {
+  await writeJson("autoclaim/users/" + uid, profile);
 }
 
 export async function saveClaimHistory(uid, items) {
