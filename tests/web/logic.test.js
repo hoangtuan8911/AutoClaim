@@ -7,7 +7,7 @@ import {
   manualCostType, manualInvoiceText, manualRowEmpty, manualRowProblems, manualTypeIdFromAmounts, claimExcelName, claimPdfName,
   csaLinkPath, csaLinkBat, jobPathFromOutput, shouldCopyPdf, defaultSettings, backupFolderName, fieldsFromClaimTemplate,
   looksLikeClaimFolder, reportSavePath, csaSourcePath, isCsaDestPath, csaSavePath,
-  relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate, formatClaimDate as claimDateText,
+  csaRelativePath, csaFilesToSync, withSourceDates, relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate, formatClaimDate as claimDateText,
 } from "../../web/js/claim-logic.js";
 import {
   calculate, buildReason, clockIssue, TIME_CHOICES, endDateForCount, rememberOtExport, parseDate,
@@ -220,6 +220,15 @@ describe("other costs", () => {
     expect(savePathProblem("Job", "Job\\Claim_form", "Job\\CSA", "Job\\OT")).toBe("");
     expect(savePathProblem("Job", "Job\\Claim_form", "Job\\CSA", "E:\\OT")).toMatch(/OT phải nằm trong/);
     expect(savePathProblem("Job", "Job\\Claim_form", "Job", "Job\\OT")).toMatch(/tách riêng/);
+  });
+
+  it("syncs only reports made after the last claim date", () => {
+    const file = (path, day) => ({ name: path.split("/").pop(), webkitRelativePath: path, lastModified: new Date(2026, 11, day, 9).getTime() });
+    const files = [file("SA/old.pdf", 10), file("SA/same.pdf", 15), file("SA/A/new.pdf", 16), file("SA/VT1.pdf", 20), file("SA/x.txt", 20)];
+    expect(csaFilesToSync(files, new Date(2026, 11, 15)).map(csaRelativePath)).toEqual(["A/new.pdf"]);
+    const copied = new Date(2026, 11, 25);
+    const dated = withSourceDates([{ path: "old.pdf", created: copied }, { path: "other.pdf", created: copied }], { "old.pdf": files[0].lastModified });
+    expect(dated.map((item) => item.created.getDate())).toEqual([10, 25]);
   });
 
   it("falls back to the first of this month, or last month before day 5", () => {

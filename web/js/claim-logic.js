@@ -281,6 +281,19 @@ export function shouldReadClaimPdf(fileDate, cutoffDate) {
   return created > dayOnly(cutoffDate);
 }
 
+export function csaRelativePath(file) {
+  const parts = String(file.webkitRelativePath || file.name).split("/").filter(Boolean);
+  return parts.length > 1 ? parts.slice(1).join("/") : parts[0];
+}
+
+export function csaFilesToSync(files, cutoffDate) {
+  return (files || []).filter((file) => isCandidatePdf(file.name) && shouldReadClaimPdf(file.lastModified, cutoffDate));
+}
+
+export function withSourceDates(items, dates) {
+  return items.map((item) => (dates[item.path] ? { ...item, created: new Date(dates[item.path]) } : item));
+}
+
 export function makeSkip(date, short, details, log) {
   const cleanDate = String(date || "").trim();
   const cleanShort = String(short || "").trim();

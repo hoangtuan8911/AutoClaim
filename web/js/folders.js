@@ -52,6 +52,14 @@ export async function rememberFolder(kind, handle) {
   await idbSet(kind, handle);
 }
 
+export async function readCsaDates() {
+  return await idbGet("csa-dates") || {};
+}
+
+export async function rememberCsaDates(dates) {
+  await idbSet("csa-dates", { ...await readCsaDates(), ...dates });
+}
+
 export async function restoreFolder(kind) {
   const handle = await idbGet(kind);
   if (!handle) return null;
