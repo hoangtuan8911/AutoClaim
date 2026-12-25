@@ -23,7 +23,7 @@ import {
 import { watchAuth, registerAccount, loginAccount, logoutAccount, clearRestoredSession } from "./auth.js";
 import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, saveTemplate, clearTemplate, saveTracking } from "./store.js";
 import {
-  supportsFolders, pickFolder, rememberFolder, readServiceDates, rememberServiceDates, restoreFolder, getNestedDirectory, ensurePermission,
+  supportsFolders, pickFolder, pickFiles, rememberFolder, readServiceDates, rememberServiceDates, restoreFolder, getNestedDirectory, ensurePermission,
   findClaimDates, getDirectory, writeFile, fileExists, removeDirectory, downloadBytes, listChildNames, readSavedFile,
   forgetFolder, directoryExists, backupDirectory,
 } from "./folders.js";
@@ -454,7 +454,7 @@ function askCsaFiles() {
     showPopup("Chọn CSA gốc", `
       <div class="stack">
         <label class="field">Đường dẫn CSA gốc <input id="csa-path" class="w-path" value="${escapeHtml(savedCsaPath())}"></label>
-        <p class="note">Bấm Chọn CSA gốc, dán đường dẫn trên vào ô Folder của hộp chọn. App đọc thẳng report sau ngày claim cuối, không copy file.</p>
+        <p class="note">App tự copy đường dẫn trên. Nếu hộp chọn mở nhầm chỗ, bấm Ctrl+V vào ô Folder rồi Enter. App đọc thẳng report sau ngày claim cuối, không copy file.</p>
         <p id="csa-path-error" class="skip"></p>
         <div class="row"><button id="csa-confirm" class="btn-run" type="button">Chọn CSA gốc và quét</button>${reuse}</div>
       </div>`);
@@ -467,7 +467,7 @@ function askCsaFiles() {
     if (reuse) $("csa-reuse").onclick = () => finish(state.csaFiles);
     $("csa-confirm").onclick = async () => {
       const path = $("csa-path").value.trim();
-      const files = await chooseCsaSource();
+      const files = await chooseCsaSource(path);
       if (!files.length) return;
       if (!pdfCount(files)) {
         $("csa-path-error").textContent = "Thư mục vừa chọn không có report PDF.";
@@ -483,7 +483,8 @@ function pdfCount(files) {
   return files.filter((file) => file.name.toLowerCase().endsWith(".pdf")).length;
 }
 
-function chooseCsaSource() {
+async function chooseCsaSource(path) {
+  if (path) await navigator.clipboard.writeText(path).catch(() => {});
   return new Promise((resolve) => {
     const input = $("csa-picker");
     input.value = "";
@@ -742,7 +743,7 @@ function settingsFormHtml() {
           <input id="set-csa-source" aria-label="Đường dẫn CSA gốc" value="${escapeHtml(savedCsaPath())}">
           <button type="button" class="btn-accent" id="pick-csa-source">Chọn CSA gốc</button>
         </div>
-        <p id="csa-source-status" class="note">Nhập tên tài khoản Windows để có đường dẫn, rồi dán đường dẫn đó vào ô Folder của hộp chọn.</p>
+        <p id="csa-source-status" class="note">Nhập tên tài khoản Windows để có đường dẫn. App tự copy đường dẫn này, chỉ cần Ctrl+V vào ô Folder của hộp chọn.</p>
         <strong>Đường dẫn lưu file xuất</strong>
         <div class="path-row">
           <input id="set-job-path" aria-label="Đường dẫn lưu file xuất" value="${escapeHtml(savedJobPath())}">
@@ -757,11 +758,11 @@ function settingsFormHtml() {
       <div class="card stack">
         <strong>Template</strong>
         <div class="row">
-          <label class="file-btn btn-accent">Chọn Template Claim <input id="set-claim-tpl" type="file" accept=".xlsx" hidden></label>
+          <button type="button" class="btn-accent" id="set-claim-tpl">Chọn Template Claim</button>
           <span id="claim-tpl-status" class="note">${templateName(state.claimTemplate)}</span>
         </div>
         <div class="row">
-          <label class="file-btn btn-accent">Chọn Template OT <input id="set-ot-tpl" type="file" accept=".docx" hidden></label>
+          <button type="button" class="btn-accent" id="set-ot-tpl">Chọn Template OT</button>
           <span id="ot-tpl-status" class="note">${templateName(state.otTemplate)}</span>
         </div>
         <p class="note">Chọn xong app đọc file và điền các ô bên dưới. Cũng có thể điền tay.</p>
@@ -925,7 +926,7 @@ function openSettings() {
     $("job-status").textContent = "Đã chọn thư mục " + handle.name + ". Muốn hiện đủ đường dẫn thì gõ thêm phần phía trước. Thư mục con được tạo khi bấm Lưu.";
   };
   $("pick-csa-source").onclick = async () => {
-    const files = await chooseCsaSource();
+    const files = await chooseCsaSource($("set-csa-source").value.trim());
     if (!files.length) return;
     const count = pdfCount(files);
     const name = String(files[0].webkitRelativePath || "").split("/")[0];
@@ -969,11 +970,10 @@ function openSettings() {
     const locked = employeeCodeForEnglishName($("set-en").value);
     if (locked) $("set-emp").value = locked;
   };
-  $("set-claim-tpl").onchange = async (event) => {
-    const file = event.target.files[0];
+  $("set-claim-tpl").onclick = async () => {
+    const [file] = await pickFiles("template", "Excel", { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] });
     if (!file) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
-    event.target.value = "";
     if (!(await workbookHasClaimSheet(bytes))) {
       $("claim-tpl-status").textContent = file.name + ": không có sheet MTVN-Period expenses, chưa dùng file này.";
       return;
@@ -986,11 +986,10 @@ function openSettings() {
       ACCOUNT: "set-account", BANK: "set-bank", BRANCH: "set-branch",
     });
   };
-  $("set-ot-tpl").onchange = async (event) => {
-    const file = event.target.files[0];
+  $("set-ot-tpl").onclick = async () => {
+    const [file] = await pickFiles("template", "Word", { "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"] });
     if (!file) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
-    event.target.value = "";
     const issue = await otTemplateIssue(bytes);
     if (issue) {
       $("ot-tpl-status").textContent = file.name + ": " + issue;
@@ -1607,7 +1606,7 @@ function bind() {
   $("btn-help").onclick = () => showPopup("Hướng dẫn", `
     <ol>
       <li>Đăng ký hoặc đăng nhập bằng tên và mật khẩu. Mỗi lần mở lại trang hoặc refresh phải đăng nhập lại.</li>
-      <li>Mở Cấu hình. Nhập tên tài khoản Windows để có đường dẫn CSA gốc, bấm Chọn CSA gốc rồi dán đường dẫn đó vào ô Folder. Bấm Chọn nơi lưu để chọn thư mục lưu file xuất. App hiện hai đường dẫn chứa report và OT, sửa được nhưng phải nằm trong nơi lưu. Chọn Template Claim và Template OT để app tự điền thông tin, hoặc điền tay. Bấm Lưu ở đầu hoặc cuối trang. Nút Xóa setting xóa cấu hình của tài khoản đang đăng nhập, lịch sử vẫn giữ.</li>
+      <li>Mở Cấu hình. Nhập tên tài khoản Windows để có đường dẫn CSA gốc, bấm Chọn CSA gốc rồi Ctrl+V vào ô Folder (app đã copy sẵn đường dẫn). Bấm Chọn nơi lưu để chọn thư mục lưu file xuất. App hiện hai đường dẫn chứa report và OT, sửa được nhưng phải nằm trong nơi lưu. Chọn Template Claim và Template OT để app tự điền thông tin, hoặc điền tay. Bấm Lưu ở đầu hoặc cuối trang. Nút Xóa setting xóa cấu hình của tài khoản đang đăng nhập, lịch sử vẫn giữ.</li>
       <li>Tab Claim công tác: bấm Lấy ngày để đọc ngày claim cuối. Không có ngày cũ thì app chọn ngày đầu tháng này, hoặc đầu tháng trước nếu hôm nay trước ngày 5. Bấm Chạy, chọn CSA gốc, app đọc report sau ngày claim cuối. Bấm Chạy lại khi chưa tải lại trang thì có thể quét lại thư mục vừa chọn. Xem trước rồi Xác nhận xuất. Nếu thư mục ngày đã có, app đổi tên thư mục cũ thành tên cũ_backup ngày xuất.</li>
       <li>Tab OT Claim: nhập ca, xem trước, xuất PDF.</li>
       <li>Khi xuất Job hoặc OT, nhập ngày dự kiến nhận. Tab Theo dõi xem Tổng chờ nhận, Quá hạn, Đã nhận. Bấm khoản để ghi đợt nhận.</li>
@@ -1643,9 +1642,11 @@ function bind() {
   };
   $("btn-manual").onclick = () => openManualPopup();
   $("btn-attach").onclick = () => {
-    showPopup("Đính kèm", `<input id="att-file" type="file" accept=".pdf,.jpg,.jpeg,.png" multiple><p class="note">File sẽ gắn vào report của vùng đang chọn ở Chi phí khác, mặc định TINH.</p>`);
-    $("att-file").onchange = async (event) => {
-      for (const file of event.target.files) {
+    showPopup("Đính kèm", `<button id="att-file" type="button" class="btn-accent">Chọn file</button><p class="note">File sẽ gắn vào report của vùng đang chọn ở Chi phí khác, mặc định TINH.</p>`);
+    $("att-file").onclick = async () => {
+      const files = await pickFiles("attachment", "PDF, ảnh", { "application/pdf": [".pdf"], "image/jpeg": [".jpg", ".jpeg"], "image/png": [".png"] }, true);
+      if (!files.length) return;
+      for (const file of files) {
         state.attachments.push({ name: file.name, tag: "TINH", bytes: new Uint8Array(await file.arrayBuffer()) });
       }
       hidePopup();
