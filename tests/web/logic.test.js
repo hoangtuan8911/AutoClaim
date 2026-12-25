@@ -6,6 +6,7 @@ import {
   rowsForExport, manualAmountTotal, previewRowsForTag,
   manualCostType, manualInvoiceText, manualRowEmpty, manualRowProblems, manualTypeIdFromAmounts, claimExcelName, claimPdfName,
   csaLinkPath, csaLinkBat, jobPathFromOutput, shouldCopyPdf, defaultSettings, backupFolderName, fieldsFromClaimTemplate,
+  looksLikeClaimFolder, reportSavePath, csaSourcePath, isCsaDestPath, csaSavePath,
 } from "../../web/js/claim-logic.js";
 import {
   calculate, buildReason, clockIssue, TIME_CHOICES, endDateForCount, rememberOtExport, parseDate,
@@ -178,6 +179,16 @@ describe("other costs", () => {
     expect(shouldCopyPdf(20, 10)).toBe(true);
     expect(shouldCopyPdf(10, 10)).toBe(false);
     expect(shouldCopyPdf(10, 20)).toBe(false);
+    expect(looksLikeClaimFolder("Claim_form", [])).toBe(true);
+    expect(looksLikeClaimFolder("Job", ["HCM", "TINH"])).toBe(true);
+    expect(looksLikeClaimFolder("Job", ["Claim_form", "CSA"])).toBe(false);
+    expect(reportSavePath("D:\\Documents\\Claim\\Job")).toBe("D:\\Documents\\Claim\\Job\\Claim_form");
+    expect(reportSavePath("D:\\Documents\\Claim\\Job\\Claim_form")).toBe("D:\\Documents\\Claim\\Job\\Claim_form");
+    expect(csaSourcePath("lai-10")).toBe("C:\\Users\\lai-10\\AppData\\Roaming\\Mettler Toledo\\DSM\\GeneratedDocuments\\ServiceAssignments");
+    expect(csaSourcePath("")).toBe("");
+    expect(isCsaDestPath("D:\\Documents\\Claim\\Job\\CSA")).toBe(true);
+    expect(isCsaDestPath("C:\\Users\\lai-10\\AppData\\Roaming\\Mettler Toledo\\DSM\\GeneratedDocuments\\ServiceAssignments")).toBe(false);
+    expect(csaSavePath("D:\\Documents\\Claim\\Job", "CSA_sync")).toBe("D:\\Documents\\Claim\\Job\\CSA_sync");
     expect(fieldsFromClaimTemplate("Nhân viên/ Staff name:  Lại Hoàng Tuấn (Nick Lai)", "10029065", "Số Tài khoản/Account Number: 123", "Ngân hàng/Bank Name: VCB", "Chi nhánh/Branch: HCM")).toEqual({
       STAFF_NAME_VI: "Lại Hoàng Tuấn",
       STAFF_NAME_EN: "Nick Lai",
