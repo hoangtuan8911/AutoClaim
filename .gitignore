@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist.zip
+build/
+__pycache__/
+.pytest_cache/
+*.pyc
+settings.dat
+HCM/
+TINH/

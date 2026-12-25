@@ -1,0 +1,148 @@
+const DB_NAME = "autoclaim-folders";
+const STORE = "handles";
+
+function openDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbGet(key) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, "readonly");
+    const req = tx.objectStore(STORE).get(key);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbSet(key, value) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, "readwrite");
+    tx.objectStore(STORE).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export function supportsFolders() {
+  return typeof window.showDirectoryPicker === "function";
+}
+
+export async function pickFolder(kind) {
+  const handle = await window.showDirectoryPicker({ mode: kind === "csa" ? "read" : "readwrite" });
+  await idbSet(kind, handle);
+  return handle;
+}
+
+export async function restoreFolder(kind) {
+  const handle = await idbGet(kind);
+  if (!handle) return null;
+  const mode = kind === "csa" ? "read" : "readwrite";
+  const perm = await handle.queryPermission({ mode });
+  if (perm === "granted") return handle;
+  return handle;
+}
+
+export async function ensurePermission(handle, write) {
+  if (!handle) return false;
+  const mode = write ? "readwrite" : "read";
+  let perm = await handle.queryPermission({ mode });
+  if (perm === "granted") return true;
+  perm = await handle.requestPermission({ mode });
+  return perm === "granted";
+}
+
+export async function walkPdfs(dirHandle, prefix = "") {
+  const found = [];
+  for await (const [name, handle] of dirHandle.entries()) {
+    const path = prefix ? prefix + "/" + name : name;
+    if (handle.kind === "directory") {
+      found.push(...await walkPdfs(handle, path));
+    } else if (handle.kind === "file" && name.toLowerCase().endsWith(".pdf")) {
+      const file = await handle.getFile();
+      found.push({ name, path, file, created: new Date(file.lastModified) });
+    }
+  }
+  return found;
+}
+
+export async function listChildNames(dirHandle) {
+  const names = [];
+  if (!dirHandle) return names;
+  for await (const [name, handle] of dirHandle.entries()) {
+    if (handle.kind === "directory") names.push(name);
+  }
+  return names;
+}
+
+export async function getDirectory(parent, name, create) {
+  return parent.getDirectoryHandle(name, { create: Boolean(create) });
+}
+
+export async function fileExists(dirHandle, name) {
+  try {
+    await dirHandle.getFileHandle(name, { create: false });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function writeFile(dirHandle, name, bytes) {
+  const fileHandle = await dirHandle.getFileHandle(name, { create: true });
+  const writable = await fileHandle.createWritable();
+  await writable.write(bytes);
+  await writable.close();
+}
+
+export async function removeDirectory(parent, name) {
+  await parent.removeEntry(name, { recursive: true });
+}
+
+export async function findClaimDates(outputHandle, tag) {
+  const dates = [];
+  if (!outputHandle) return dates;
+  async function consider(folderName, dir) {
+    if (!/^\d{8}$/.test(folderName)) return;
+    try {
+      for await (const [name, handle] of dir.entries()) {
+        if (handle.kind === "file" && name.startsWith("Claim_Summary_" + tag) && name.toLowerCase().endsWith(".xlsx")) {
+          dates.push(folderName);
+          break;
+        }
+      }
+    } catch {
+      /* no summary */
+    }
+  }
+  try {
+    const tagDir = await outputHandle.getDirectoryHandle(tag);
+    for await (const [name, handle] of tagDir.entries()) {
+      if (handle.kind === "directory") await consider(name, handle);
+    }
+  } catch {
+    /* no tag folder */
+  }
+  for await (const [name, handle] of outputHandle.entries()) {
+    if (handle.kind === "directory") await consider(name, handle);
+  }
+  return dates.sort();
+}
+
+export function downloadBytes(filename, bytes, mime) {
+  const blob = new Blob([bytes], { type: mime || "application/octet-stream" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

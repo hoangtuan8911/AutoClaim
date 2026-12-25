@@ -1,0 +1,2 @@
+web/vendor/libreoffice-wasm/bin/soffice.wasm filter=lfs diff=lfs merge=lfs -text
+web/vendor/libreoffice-wasm/bin/soffice.data filter=lfs diff=lfs merge=lfs -text

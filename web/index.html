@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AutoClaim</title>
+  <link rel="icon" href="assets/logo.png">
+  <link rel="stylesheet" href="css/app.css">
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+</head>
+<body>
+  <div id="browser-block" class="auth-wrap hidden">
+    <div class="auth-card">
+      <img src="assets/logo.png" alt="TaKebong">
+      <h1>AutoClaim</h1>
+      <p>Cần Chrome hoặc Edge bản mới trên Windows. Trình duyệt này không chọn được thư mục.</p>
+    </div>
+  </div>
+
+  <div id="auth-screen" class="auth-wrap">
+    <div class="auth-card stack">
+      <img src="assets/logo.png" alt="TaKebong">
+      <h1>AutoClaim</h1>
+      <div class="row">
+        <button id="tab-login" class="btn-accent" type="button">Đăng nhập</button>
+        <button id="tab-register" class="btn-help" type="button">Đăng ký</button>
+      </div>
+      <label class="field">Tên đăng nhập <input id="auth-login" autocomplete="username"></label>
+      <label class="field">Mật khẩu <input id="auth-password" type="password" autocomplete="current-password"></label>
+      <label id="confirm-wrap" class="field hidden">Nhập lại mật khẩu <input id="auth-confirm" type="password"></label>
+      <button id="auth-submit" class="btn-run" type="button">Đăng nhập</button>
+      <p class="note">Bản này không khôi phục mật khẩu.</p>
+      <p id="auth-error" class="skip"></p>
+    </div>
+  </div>
+
+  <div id="app-screen" class="hidden">
+    <header>
+      <img src="assets/logo.png" alt="TaKebong">
+      <div>
+        <h1>AutoClaim</h1>
+        <div class="sub">Bản web · <span id="who"></span></div>
+      </div>
+      <div class="spacer"></div>
+      <button id="btn-help" class="btn-help" type="button">Hướng dẫn</button>
+      <button id="btn-settings" class="btn-save" type="button">Cấu hình</button>
+      <button id="btn-logout" class="btn-open" type="button">Đăng xuất</button>
+    </header>
+    <main>
+      <div class="tabs">
+        <button id="tab-claim" class="active" type="button">Claim công tác</button>
+        <button id="tab-ot" type="button">OT Claim</button>
+        <button id="tab-track" type="button">Theo dõi</button>
+      </div>
+
+      <section id="claim-tab">
+        <div class="card">
+          <div class="row">
+            <span>Phạm vi</span>
+            <label><input type="radio" name="scope" value="1"> 1 Nội thành</label>
+            <label><input type="radio" name="scope" value="2"> 2 Tỉnh</label>
+            <label><input type="radio" name="scope" value="3" checked> 3 Cả hai</label>
+          </div>
+          <div class="claim-dates">
+            <label class="field" id="city-date-label">Ngày claim cuối HCM <input id="city-date" class="w-date" type="date"></label>
+            <label class="field" id="province-date-label">Ngày claim cuối tỉnh <input id="province-date" class="w-date" type="date"></label>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button id="btn-last-date" class="btn-accent" type="button">Lấy ngày</button>
+            <button id="btn-run" class="btn-run" type="button">Chạy</button>
+            <button id="btn-export" class="btn-run" type="button" disabled>Xác nhận xuất</button>
+            <button id="btn-manual" class="btn-accent" type="button">Chi phí khác</button>
+            <button id="btn-attach" class="btn-accent" type="button">Đính kèm</button>
+            <button id="btn-claim-history" class="btn-accent" type="button">Lịch sử</button>
+            <span class="note">Chạy = xem trước. Xác nhận xuất mới ghi file.</span>
+          </div>
+          <p id="folder-status" class="note"></p>
+          <p id="claim-status" class="run-status">Sẵn sàng.</p>
+          <div id="claim-result" class="result-box hidden"></div>
+        </div>
+        <div class="preview">
+          <div class="card" id="city-panel">
+            <strong id="city-title">Nội thành</strong>
+            <table>
+              <thead><tr><th>Ngày</th><th>Nội dung</th><th>Tiền ăn</th><th></th></tr></thead>
+              <tbody id="city-rows"></tbody>
+            </table>
+          </div>
+          <div class="card" id="tinh-panel">
+            <strong>Ngoại thành</strong>
+            <table>
+              <thead><tr><th>Ngày</th><th>Nội dung</th><th>Tiền ăn</th><th></th></tr></thead>
+              <tbody id="tinh-rows"></tbody>
+            </table>
+          </div>
+        </div>
+        <div id="claim-log" class="log"></div>
+      </section>
+
+      <section id="ot-tab" class="hidden">
+        <div class="card">
+          <div id="ot-identity"></div>
+        </div>
+        <div id="ot-forms"></div>
+        <div class="row">
+          <button id="btn-ot-add" class="btn-accent" type="button">Thêm ngày OT</button>
+          <button id="btn-ot-history" class="btn-accent" type="button">Lịch sử</button>
+          <button id="btn-ot-preview" class="btn-accent" type="button">Xem trước</button>
+          <button id="btn-ot-export" class="btn-run" type="button">Xuất PDF</button>
+          <button id="btn-ot-print" class="btn-open" type="button">Xuất và in</button>
+        </div>
+        <p id="ot-status" class="run-status">Sẵn sàng.</p>
+        <div id="ot-result" class="result-box hidden"></div>
+        <div id="ot-preview" class="card hidden"></div>
+        <div id="ot-log" class="log"></div>
+      </section>
+
+      <section id="track-tab" class="hidden">
+        <div class="card">
+          <div class="row">
+            <label class="field">Xem
+              <select id="track-view">
+                <option value="waiting">Tổng chờ nhận</option>
+                <option value="overdue">Quá hạn</option>
+                <option value="received">Đã nhận</option>
+              </select>
+            </label>
+            <strong id="track-total-job">Job chờ nhận: 0</strong>
+            <strong id="track-total-ot">OT chờ nhận: 0 giờ</strong>
+          </div>
+        </div>
+        <div class="card">
+          <table>
+            <thead>
+              <tr>
+                <th>Loại</th><th>Ngày xuất</th><th>Khoản</th><th>Phải thu</th><th>Đã nhận</th><th>Còn chờ</th><th>Ngày dự kiến</th><th>Trạng thái</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="track-rows"></tbody>
+          </table>
+          <p id="track-empty" class="note hidden">Chưa có khoản theo dõi.</p>
+        </div>
+        <div id="track-log" class="log"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="popup" class="popup-back hidden">
+    <div class="popup">
+      <div class="row" style="justify-content:space-between">
+        <strong id="popup-title"></strong>
+        <button id="popup-close" class="btn-accent" type="button">Đóng</button>
+      </div>
+      <div id="popup-body"></div>
+    </div>
+  </div>
+
+  <script>
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
+    }
+  </script>
+  <input id="csa-picker" type="file" webkitdirectory multiple hidden>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
