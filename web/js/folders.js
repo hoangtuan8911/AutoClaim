@@ -45,7 +45,18 @@ export function supportsFolders() {
 }
 
 export async function pickFolder() {
-  return window.showDirectoryPicker({ mode: "readwrite" });
+  return window.showDirectoryPicker({ id: "output", mode: "readwrite" });
+}
+
+// Not <input type="file">: that shares one last-used folder with the CSA picker.
+export async function pickFiles(id, description, accept, multiple = false) {
+  try {
+    const handles = await window.showOpenFilePicker({ id, multiple, types: [{ description, accept }] });
+    return await Promise.all(handles.map((handle) => handle.getFile()));
+  } catch (error) {
+    if (error?.name === "AbortError") return [];
+    throw error;
+  }
 }
 
 export async function rememberFolder(kind, handle) {
