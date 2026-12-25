@@ -6,7 +6,7 @@ import {
   chooseSaveMode, rememberClaimExport, textFromPdfItems, sortClaimRows, previewGroups,
   rowsForExport, manualAmountTotal, previewRowsForTag,
   manualCostType, manualInvoiceText, manualRowEmpty, manualRowProblems, manualTypeIdFromAmounts, claimExcelName, claimPdfName,
-  csaLinkPath, csaLinkBat, jobPathFromOutput, defaultSettings, backupFolderName, fieldsFromClaimTemplate,
+  csaLinkPath, csaLinkBat, jobPathFromOutput, defaultSettings, backupFolderName, minuteStamp, fieldsFromClaimTemplate,
   looksLikeClaimFolder, reportSavePath, csaSourcePath, isCsaDestPath,
   csaRelativePath, csaFilesToScan, serviceDateRecord, knownOldReport, relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate, formatClaimDate as claimDateText,
 } from "../../web/js/claim-logic.js";
@@ -177,6 +177,7 @@ describe("other costs", () => {
     expect(jobPathFromOutput("D:\\Documents\\Claim\\ClaimData")).toBe("D:\\Documents\\Claim\\ClaimData");
     expect(backupFolderName("20261217", "20261225", [])).toBe("20261217_backup20261225");
     expect(backupFolderName("20261217", "20261225", ["20261217_backup20261225"])).toBe("20261217_backup20261225_2");
+    expect(minuteStamp(new Date(2026, 11, 5, 7, 3))).toBe("202612050703");
     expect(looksLikeClaimFolder("Claim_form", [])).toBe(true);
     expect(looksLikeClaimFolder("Job", ["HCM", "TINH"])).toBe(true);
     expect(looksLikeClaimFolder("Job", ["Claim_form", "CSA"])).toBe(false);
@@ -469,6 +470,9 @@ describe("templates", () => {
       expect(cell).toContain('<w:sz w:val="20"/>');
       expect(cell).toContain('<w:top w:val="single"');
     }
+    const requestBy = table.split("<w:tr ").find((row) => row.includes("Request by"));
+    expect(requestBy.match(/<w:left w:val="\w+"/g)).toEqual(['<w:left w:val="nil"', '<w:left w:val="single"']);
+    expect(requestBy.match(/<w:right w:val="\w+"/g)).toEqual(['<w:right w:val="single"', '<w:right w:val="nil"']);
     const original = await docxPlainText(template);
     expect(original).toContain("Please replace blue text");
   });
