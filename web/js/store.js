@@ -54,7 +54,7 @@ export async function loadAccountData(uid) {
     readJson("autoclaim/settings/" + uid, null),
     readJson("autoclaim/claim_history/" + uid, []),
     readJson("autoclaim/ot_history/" + uid, []),
-    readJson("autoclaim/tracking/" + uid, []).catch(() => {
+    readTracking(uid).catch(() => {
       trackingError = "Chưa đọc được khoản theo dõi. Cần mở quyền nhánh tracking trên Firebase.";
       return [];
     }),
@@ -63,7 +63,7 @@ export async function loadAccountData(uid) {
     settings,
     claimHistory: Array.isArray(claimHistory) ? claimHistory : [],
     otHistory: Array.isArray(otHistory) ? otHistory : [],
-    tracking: Array.isArray(tracking) ? tracking : [],
+    tracking,
     trackingError,
   };
 }
@@ -86,6 +86,11 @@ export async function saveOtHistory(uid, items) {
 
 export async function clearTemplate(uid, kind) {
   await set(ref(db(), "autoclaim/templates/" + uid + "/" + kind), null);
+}
+
+export async function readTracking(uid) {
+  const items = await readJson("autoclaim/tracking/" + uid, []);
+  return Array.isArray(items) ? items : [];
 }
 
 export async function saveTracking(uid, items) {

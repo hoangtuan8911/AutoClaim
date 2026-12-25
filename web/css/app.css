@@ -286,3 +286,22 @@ pre.source {
 .processing .spinner { flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .history-row { margin: 10px 0; }
+.track-only-note:empty { display: none; }
+#track-tab .track-only-note { margin: 0 0 10px; padding: 10px 12px; border-radius: 8px; background: #fdebd0; color: #7a4700; }
+.track-only #tab-claim, .track-only #tab-ot, .track-only #btn-settings { display: none; }
+@media (max-width: 700px) {
+  input, select, textarea { font-size: 16px; }
+  header { gap: 8px; }
+  header h1 { font-size: 20px; }
+  header .spacer { display: none; }
+  header img + div { flex: 1 1 calc(100% - 60px); }
+  header .release { flex-basis: 100%; order: 1; }
+  #who { margin-left: auto; }
+  button { min-height: 40px; }
+  #track-tab thead { display: none; }
+  #track-tab table, #track-tab tbody { display: block; }
+  #track-rows tr { display: block; margin-bottom: 10px; border: 1px solid #d5dbdf; border-radius: 8px; overflow: hidden; }
+  #track-rows td { display: flex; justify-content: space-between; gap: 12px; padding: 6px 10px; border: 0; text-align: right; }
+  #track-rows td[data-label]::before { content: attr(data-label); color: var(--muted); text-align: left; flex: none; }
+  #track-rows td:last-child { justify-content: flex-end; }
+}
