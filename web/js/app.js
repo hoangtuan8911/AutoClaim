@@ -755,17 +755,17 @@ function settingsFormHtml() {
           <label class="field">2. Đường dẫn chứa OT <input id="set-ot-dir" class="w-path" value="${escapeHtml(paths?.ot)}"></label>
         </div>
       </div>
-      <div class="card stack">
+      <div class="card stack" id="template-drop">
         <strong>Template</strong>
         <div class="row">
-          <label class="file-btn btn-accent">Chọn Template Claim <input id="set-claim-tpl" type="file" accept=".xlsx" hidden></label>
+          <button type="button" class="btn-accent" id="set-claim-tpl">Chọn Template Claim</button>
           <span id="claim-tpl-status" class="note">${templateName(state.claimTemplate)}</span>
         </div>
         <div class="row">
-          <label class="file-btn btn-accent">Chọn Template OT <input id="set-ot-tpl" type="file" accept=".docx" hidden></label>
+          <button type="button" class="btn-accent" id="set-ot-tpl">Chọn Template OT</button>
           <span id="ot-tpl-status" class="note">${templateName(state.otTemplate)}</span>
         </div>
-        <p class="note">Chọn xong app đọc file và điền các ô bên dưới. Cũng có thể điền tay.</p>
+        <p class="note">Bấm nút để chọn, hoặc kéo thả file vào khung này (file nằm trong AppData thì phải kéo thả). App đọc file và điền các ô bên dưới. Cũng có thể điền tay.</p>
       </div>
       <label class="field">Tên tiếng Việt <input id="set-vi" class="w-text" value="${escapeHtml(s.STAFF_NAME_VI)}"></label>
       <label class="field">Tên tiếng Anh <input id="set-en" class="w-text" value="${escapeHtml(s.STAFF_NAME_EN)}"></label>
@@ -970,11 +970,8 @@ function openSettings() {
     const locked = employeeCodeForEnglishName($("set-en").value);
     if (locked) $("set-emp").value = locked;
   };
-  $("set-claim-tpl").onchange = async (event) => {
-    const file = event.target.files[0];
-    if (!file) return;
+  const useClaimTemplate = async (file) => {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    event.target.value = "";
     if (!(await workbookHasClaimSheet(bytes))) {
       $("claim-tpl-status").textContent = file.name + ": không có sheet MTVN-Period expenses, chưa dùng file này.";
       return;
@@ -987,11 +984,8 @@ function openSettings() {
       ACCOUNT: "set-account", BANK: "set-bank", BRANCH: "set-branch",
     });
   };
-  $("set-ot-tpl").onchange = async (event) => {
-    const file = event.target.files[0];
-    if (!file) return;
+  const useOtTemplate = async (file) => {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    event.target.value = "";
     const issue = await otTemplateIssue(bytes);
     if (issue) {
       $("ot-tpl-status").textContent = file.name + ": " + issue;
@@ -1001,6 +995,24 @@ function openSettings() {
     fillFromTemplate("ot-tpl-status", file.name, await readOtTemplateFields(bytes), {
       OT_REQUEST_BY: "set-ot-by", OT_POSITION: "set-ot-pos", OT_DEPARTMENT: "set-ot-dep", OT_MANAGER: "set-ot-mgr",
     });
+  };
+  const chooseTemplate = async (statusId, description, accept, use) => {
+    const [file] = await pickFiles("template", description, accept);
+    if (file) await use(file);
+    else $(statusId).textContent = "Chưa chọn file. Nếu trình duyệt báo thư mục có file hệ thống, kéo thả file từ thư mục đó vào khung này.";
+  };
+  $("set-claim-tpl").onclick = () => chooseTemplate("claim-tpl-status", "Excel",
+    { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] }, useClaimTemplate);
+  $("set-ot-tpl").onclick = () => chooseTemplate("ot-tpl-status", "Word",
+    { "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"] }, useOtTemplate);
+  $("template-drop").ondragover = (event) => event.preventDefault();
+  $("template-drop").ondrop = async (event) => {
+    event.preventDefault();
+    for (const file of [...event.dataTransfer.files]) {
+      const name = file.name.toLowerCase();
+      if (name.endsWith(".xlsx")) await useClaimTemplate(file);
+      else if (name.endsWith(".docx")) await useOtTemplate(file);
+    }
   };
   const saveButtons = [...$("popup-body").querySelectorAll("[data-save-settings]")];
   const showSaveStatus = (text, bad) => {
