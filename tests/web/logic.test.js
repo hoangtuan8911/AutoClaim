@@ -7,13 +7,14 @@ import {
   manualCostType, manualInvoiceText, manualRowEmpty, manualRowProblems, manualTypeIdFromAmounts, claimExcelName, claimPdfName,
   csaLinkPath, csaLinkBat, jobPathFromOutput, shouldCopyPdf, defaultSettings, backupFolderName, fieldsFromClaimTemplate,
   looksLikeClaimFolder, reportSavePath, csaSourcePath, isCsaDestPath, csaSavePath,
+  relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate, formatClaimDate as claimDateText,
 } from "../../web/js/claim-logic.js";
 import {
   calculate, buildReason, clockIssue, TIME_CHOICES, endDateForCount, rememberOtExport, parseDate,
   batchFiles, exportBlockMessage, addHoliday, removeHoliday, holidayColumns,
 } from "../../web/js/ot-logic.js";
 import { workbookHasClaimSheet, fillClaimWorkbook, claimSheetHasMedia, claimAmountColumns, claimSheetValue, claimSheetFormula } from "../../web/js/claim-xlsx.js";
-import { fillOtDocx, docxPlainText, otTemplateIssue } from "../../web/js/ot-docx.js";
+import { fillOtDocx, docxPlainText, otTemplateIssue, readOtTemplateFields } from "../../web/js/ot-docx.js";
 
 const HOLIDAYS = [
   parseDate("01/01/2026"), parseDate("16/02/2026"), parseDate("17/02/2026"),
@@ -199,6 +200,35 @@ describe("other costs", () => {
     });
   });
 
+  it("derives the three editable save paths from the chosen folder", () => {
+    const root = "D:\\Claim\\Job";
+    expect(savePaths({ OUTPUT_DIR: "" })).toBe(null);
+    expect(savePaths({ OUTPUT_DIR: root + "\\" })).toEqual({ root, report: root + "\\Claim_form", csa: root + "\\CSA", ot: root + "\\OT" });
+    expect(savePaths({ OUTPUT_DIR: "Job" }).report).toBe("Job\\Claim_form");
+    expect(savePaths({ OUTPUT_DIR: root }, true).report).toBe(root);
+    const edited = savePaths({ OUTPUT_DIR: root, REPORT_DIR: root + "\\2026\\Report", OT_OUTPUT_DIR: "E:\\OT" });
+    expect(edited.report).toBe(root + "\\2026\\Report");
+    expect(edited.ot).toBe(root + "\\OT");
+  });
+
+  it("only accepts sub paths inside the chosen folder", () => {
+    expect(relativeParts("D:\\Claim\\Job", "d:/claim/job/A/B")).toEqual(["A", "B"]);
+    expect(relativeParts("D:\\Claim\\Job", "D:\\Claim\\Job2")).toBe(null);
+    expect(relativeParts("D:\\Claim\\Job", "D:\\Claim\\Job\\..\\X")).toBe(null);
+    expect(relativeParts("", "Job")).toBe(null);
+    expect(rebasePath("Job", "D:\\Claim\\Job", "Job\\OT")).toBe("D:\\Claim\\Job\\OT");
+    expect(savePathProblem("Job", "Job\\Claim_form", "Job\\CSA", "Job\\OT")).toBe("");
+    expect(savePathProblem("Job", "Job\\Claim_form", "Job\\CSA", "E:\\OT")).toMatch(/OT phải nằm trong/);
+    expect(savePathProblem("Job", "Job\\Claim_form", "Job", "Job\\OT")).toMatch(/tách riêng/);
+  });
+
+  it("falls back to the first of this month, or last month before day 5", () => {
+    expect(claimDateText(fallbackClaimDate(new Date(2026, 11, 25)))).toBe("01/12/2026");
+    expect(claimDateText(fallbackClaimDate(new Date(2026, 11, 5)))).toBe("01/12/2026");
+    expect(claimDateText(fallbackClaimDate(new Date(2026, 11, 4)))).toBe("01/11/2026");
+    expect(claimDateText(fallbackClaimDate(new Date(2027, 0, 1)))).toBe("01/12/2026");
+  });
+
   it("builds the CSA link next to the claim folder", () => {
     expect(csaLinkPath("D:\\Documents\\Claim\\Job\\Claim_form")).toBe("D:\\Documents\\Claim\\Job\\CSA");
     const bat = csaLinkBat(
@@ -371,6 +401,13 @@ describe("templates", () => {
     expect(Number(await claimSheetValue(filled, 45, 10))).toBe(1420000);
     expect(await claimSheetFormula(filled, 45, 10)).toBe("SUM(J13:J44)");
     expect(Number(await claimSheetValue(filled, 47, 10))).toBe(1420000);
+  });
+
+  it("reads the OT identity from the template", async () => {
+    const template = new Uint8Array(readFileSync("web/templates/OT Form.docx"));
+    expect(await readOtTemplateFields(template)).toEqual({
+      OT_REQUEST_BY: "Lại Hoàng Tuấn", OT_POSITION: "Service PI/T&L Leader", OT_DEPARTMENT: "Service PI/T&L", OT_MANAGER: "Peter Lam",
+    });
   });
 
   it("TW53 fill OT docx", async () => {
