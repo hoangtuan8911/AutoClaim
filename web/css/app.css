@@ -277,3 +277,4 @@ pre.source {
 }
 .processing .spinner { flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.history-row { margin: 10px 0; }

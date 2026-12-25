@@ -1396,7 +1396,7 @@ function renderTracking() {
   $("track-rows").innerHTML = rows.map((item) => {
     const index = state.tracking.indexOf(item);
     const overdue = isOverdue(item, today) ? "overdue" : "";
-    const action = item.status === "open" ? "<button type='button' class='btn-run' data-receipt='" + index + "'>Ghi nhận</button>" : "";
+    const action = item.status === "open" ? "<button type='button' class='btn-run' data-receipt='" + index + "'>Ghi nhận</button> <button type='button' class='btn-danger' data-remove='" + index + "'>Xóa</button>" : "";
     return "<tr class='" + overdue + "'><td>" + (item.kind === "ot" ? "OT" : "Job") + "</td><td>" + exportedDay(item.exported_at) +
       "</td><td><button type='button' class='btn-accent' data-detail='" + index + "'>" + (item.label || "") + "</button></td><td>" +
       itemDueText(item) + "</td><td>" + itemReceivedText(item) + "</td><td>" + itemWaitingText(item) + "</td><td>" +
@@ -1407,6 +1407,44 @@ function renderTracking() {
   });
   $("track-rows").querySelectorAll("[data-receipt]").forEach((button) => {
     button.onclick = () => openReceipt(Number(button.dataset.receipt));
+  });
+  $("track-rows").querySelectorAll("[data-remove]").forEach((button) => {
+    button.onclick = () => removeTracked(state.tracking[Number(button.dataset.remove)]);
+  });
+}
+
+async function removeTracked(item) {
+  const received = (item.receipts || []).length ? "\nKhoản này đã nhận " + itemReceivedText(item) + ", phần ghi nhận đó cũng bị xóa." : "";
+  if (!confirm("Xóa khoản chờ nhận này?\n" + (item.label || "") + "\nCòn chờ: " + itemWaitingText(item) + received + "\nKhông khôi phục được.")) return;
+  const ok = await withProcessing("Đang xóa khoản...", () => persistTracking(state.tracking.filter((entry) => entry !== item)));
+  renderTracking();
+  if (!ok) alert("Chưa xóa được. Kiểm tra mạng rồi thử lại.");
+}
+
+function openHistory(title, key, save, pick) {
+  const items = state[key] || [];
+  showPopup(title, items.map((item, index) => "<div class='row history-row'><button type='button' data-pick='" + index + "'>" + escapeHtml(item.label)
+    + "</button><button type='button' class='btn-danger' data-remove='" + index + "'>Xóa</button></div>").join("") || "<p>Chưa có lịch sử.</p>");
+  $("popup-body").querySelectorAll("[data-pick]").forEach((button) => {
+    button.onclick = () => {
+      pick(items[Number(button.dataset.pick)]);
+      hidePopup();
+    };
+  });
+  $("popup-body").querySelectorAll("[data-remove]").forEach((button) => {
+    button.onclick = async () => {
+      const item = items[Number(button.dataset.remove)];
+      if (!confirm("Xóa mục này khỏi lịch sử?\n" + item.label + "\nFile đã xuất trên máy không bị xóa. Không khôi phục được mục này.")) return;
+      const next = items.filter((entry) => entry !== item);
+      try {
+        await withProcessing("Đang xóa lịch sử...", () => save(state.user.uid, next));
+      } catch {
+        alert("Chưa xóa được. Kiểm tra mạng rồi thử lại.");
+        return;
+      }
+      state[key] = next;
+      openHistory(title, key, save, pick);
+    };
   });
 }
 
@@ -1654,7 +1692,7 @@ function bind() {
       <li>Mở Cấu hình. Nhập tên tài khoản Windows để có đường dẫn CSA gốc, bấm Chọn CSA gốc rồi Ctrl+V vào ô Folder (app đã copy sẵn đường dẫn). Bấm Chọn nơi lưu để chọn thư mục lưu file xuất. App hiện hai đường dẫn chứa report và OT, sửa được nhưng phải nằm trong nơi lưu. Chọn Template Claim và Template OT để app đọc thông tin và tự điền, hoặc điền tay. File xuất luôn theo mẫu chuẩn của app. Bấm Lưu ở đầu hoặc cuối trang. Nút Xóa setting xóa cấu hình của tài khoản đang đăng nhập, lịch sử vẫn giữ.</li>
       <li>Tab Claim công tác: bấm Lấy ngày để đọc ngày claim cuối. Không có ngày cũ thì app chọn ngày đầu tháng này, hoặc đầu tháng trước nếu hôm nay trước ngày 5. Bấm Chạy, chọn CSA gốc, app đọc report sau ngày claim cuối. Bấm Chạy lại khi chưa tải lại trang thì có thể quét lại thư mục vừa chọn. Xem trước rồi Xác nhận xuất. Nếu thư mục ngày đã có, app đổi tên thư mục cũ thành tên cũ_backup kèm ngày giờ xuất (ví dụ 20261225_backup202612251753), không xóa.</li>
       <li>Tab OT Claim: nhập ca, xem trước, xuất PDF.</li>
-      <li>Khi xuất Job hoặc OT, nhập ngày dự kiến nhận. Tab Theo dõi xem Tổng chờ nhận, Quá hạn, Đã nhận. Bấm Ghi nhận: app điền sẵn đủ số tiền còn chờ. Nhận thiếu thì sửa số tiền, app mới hỏi lý do, có chờ nhận thêm không và ngày dự kiến.</li>
+      <li>Khi xuất Job hoặc OT, nhập ngày dự kiến nhận. Tab Theo dõi xem Tổng chờ nhận, Quá hạn, Đã nhận. Bấm Ghi nhận: app điền sẵn đủ số tiền còn chờ. Nhận thiếu thì sửa số tiền, app mới hỏi lý do, có chờ nhận thêm không và ngày dự kiến. Claim bị từ chối thì bấm Xóa để bỏ khoản chờ nhận. Nút Lịch sử ở tab Claim và OT cũng xóa được từng mục.</li>
       <li>Trong lúc Chạy hoặc xuất, dòng trạng thái hiện đang làm gì. Xong thì hiện kết quả. File đã lưu vào thư mục thì hiện đường dẫn. Excel đã lưu có nút Xem. PDF đã lưu thì Xem và In từ file trong thư mục. Mở thư mục hiện hộp thoại Windows ngay tại thư mục đã lưu, chọn file để mở. Chỉ khi không ghi được thư mục mới bấm Tải.</li>
     </ol>`);
   $("btn-settings").onclick = openSettings;
@@ -1697,39 +1735,24 @@ function bind() {
       hidePopup();
     };
   };
-  $("btn-claim-history").onclick = () => {
-    const html = (state.claimHistory || []).map((item, index) => "<p><button type='button' data-h='" + index + "'>" + item.label + "</button></p>").join("") || "<p>Chưa có lịch sử.</p>";
-    showPopup("Lịch sử claim", html);
-    $("popup-body").querySelectorAll("[data-h]").forEach((button) => {
-      button.onclick = () => {
-        const item = state.claimHistory[Number(button.dataset.h)];
-        state.preview = { groups: {}, logs: [], skips: [] };
-        for (const row of item.rows || []) {
-          const tag = row.is_main ? (item.location || "HCM") : "TINH";
-          if (!state.preview.groups[tag]) state.preview.groups[tag] = { rows: [], is_tinh: tag === "TINH" };
-          state.preview.groups[tag].rows.push(row);
-        }
-        state.manuals = item.manual || [];
-        renderPreview();
-        hidePopup();
-      };
-    });
-  };
+  $("btn-claim-history").onclick = () => openHistory("Lịch sử claim", "claimHistory", saveClaimHistory, (item) => {
+    state.preview = { groups: {}, logs: [], skips: [] };
+    for (const row of item.rows || []) {
+      const tag = row.is_main ? (item.location || "HCM") : "TINH";
+      if (!state.preview.groups[tag]) state.preview.groups[tag] = { rows: [], is_tinh: tag === "TINH" };
+      state.preview.groups[tag].rows.push(row);
+    }
+    state.manuals = item.manual || [];
+    renderPreview();
+  });
   $("btn-ot-add").onclick = () => { state.otForms.push(emptyOtForm()); renderOtForms(); };
   $("btn-ot-preview").onclick = previewOt;
   $("btn-ot-export").onclick = () => exportOt(false);
   $("btn-ot-print").onclick = () => exportOt(true);
-  $("btn-ot-history").onclick = () => {
-    const html = (state.otHistory || []).map((item, index) => "<p><button type='button' data-o='" + index + "'>" + item.label + "</button></p>").join("") || "<p>Chưa có lịch sử.</p>";
-    showPopup("Lịch sử OT", html);
-    $("popup-body").querySelectorAll("[data-o]").forEach((button) => {
-      button.onclick = () => {
-        state.otForms = state.otHistory[Number(button.dataset.o)].forms;
-        renderOtForms();
-        hidePopup();
-      };
-    });
-  };
+  $("btn-ot-history").onclick = () => openHistory("Lịch sử OT", "otHistory", saveOtHistory, (item) => {
+    state.otForms = item.forms;
+    renderOtForms();
+  });
   document.addEventListener("keydown", async (event) => {
     if (event.ctrlKey && event.altKey && event.key.toLowerCase() === "t") {
       event.preventDefault();
