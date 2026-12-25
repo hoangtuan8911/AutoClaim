@@ -146,10 +146,6 @@ export async function readSavedFile(rootHandle, parts, name) {
   return new Uint8Array(await file.arrayBuffer());
 }
 
-export async function removeDirectory(parent, name) {
-  await parent.removeEntry(name, { recursive: true });
-}
-
 export async function forgetFolder(kind) {
   await idbDelete(kind);
 }
