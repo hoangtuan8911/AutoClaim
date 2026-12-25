@@ -528,9 +528,16 @@ export const DEFAULT_JOB_PATH = "D:\\Documents\\Claim\\Job";
 
 export function jobPathFromOutput(path) {
   const saved = String(path || "").trim();
-  const value = saved.includes("\\") || saved.includes("/") ? saved : DEFAULT_JOB_PATH;
-  if (folderLeafName(value).toLowerCase() === "claim_form") return parentFolderPath(value) || value;
-  return value;
+  return saved.includes("\\") || saved.includes("/") ? saved : DEFAULT_JOB_PATH;
+}
+
+export function backupFolderName(folderName, dayStamp, existingNames) {
+  const base = String(folderName || "") + "_backup" + String(dayStamp || "");
+  const used = new Set(existingNames || []);
+  if (!used.has(base)) return base;
+  let index = 2;
+  while (used.has(base + "_" + index)) index += 1;
+  return base + "_" + index;
 }
 
 export function shouldCopyPdf(sourceModified, destModified) {
