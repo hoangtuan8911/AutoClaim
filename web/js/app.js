@@ -20,10 +20,10 @@ import {
   applyJobReceipt, applyOtReceipt, jobReceived, jobWaiting, otReceivedHours, otWaitingHours,
   needsMore, isOverdue, waitingTotals, viewItems, closeNote, REASONS,
 } from "./track-logic.js";
-import { watchAuth, registerAccount, loginAccount, logoutAccount, clearRestoredSession } from "./auth.js";
-import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, clearTemplate, saveTracking } from "./store.js";
+import { watchAuth, registerAccount, loginAccount, logoutAccount, restoredSession, hasRememberedLogin } from "./auth.js";
+import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, clearTemplate, saveTracking, warmDatabase } from "./store.js";
 import {
-  supportsFolders, pickFolder, pickFiles, rememberFolder, readServiceDates, rememberServiceDates, restoreFolder, getNestedDirectory, ensurePermission,
+  supportsFolders, pickFolder, pickFiles, browseFolder, rememberFolder, readServiceDates, rememberServiceDates, restoreFolder, getNestedDirectory, ensurePermission,
   findClaimDates, getDirectory, writeFile, fileExists, removeDirectory, downloadBytes, listChildNames, readSavedFile,
   forgetFolder, directoryExists, backupDirectory,
 } from "./folders.js";
@@ -136,6 +136,27 @@ function setStatus(id, text, kind) {
   el.textContent = text;
   el.classList.remove("busy", "ok", "bad");
   if (kind) el.classList.add(kind);
+  setProcessing(id, kind === "busy" ? text : "");
+}
+
+const processingTexts = new Map();
+
+function setProcessing(key, text) {
+  processingTexts.delete(key);
+  if (text) processingTexts.set(key, text);
+  $("processing").classList.toggle("hidden", !processingTexts.size);
+  $("processing-text").textContent = [...processingTexts.values()].pop() || "";
+}
+
+async function withProcessing(text, work) {
+  const key = Symbol(text);
+  setProcessing(key, text);
+  try {
+    await paintSoon();
+    return await work();
+  } finally {
+    setProcessing(key, "");
+  }
 }
 
 function setClaimBusy(busy) {
@@ -152,7 +173,11 @@ function setOtBusy(busy) {
 }
 
 function paintSoon() {
-  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  // The timer keeps work going in a background tab, where animation frames stop.
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => setTimeout(resolve));
+    setTimeout(resolve, 200);
+  });
 }
 
 function fileUrl(bytes, mime) {
@@ -183,6 +208,17 @@ async function savedBytesFor(file) {
   }
 }
 
+function openFile(name, bytes) {
+  if (name.toLowerCase().endsWith(".pdf")) viewPdf(bytes);
+  else downloadBytes(name, bytes);
+}
+
+async function openResultFolder(file) {
+  if (!(await ensurePermission(file.root, false))) throw new Error("Chưa đọc được thư mục.");
+  const picked = await browseFolder(file.root, file.parts);
+  if (picked) openFile(picked.name, new Uint8Array(await picked.arrayBuffer()));
+}
+
 function renderResult(boxId, files) {
   const box = $(boxId);
   if (!files.length) {
@@ -197,6 +233,7 @@ function renderResult(boxId, files) {
     return "<span class='result-name'>" + escapeHtml(path) + "</span><div class='row'>"
       + ((pdf || file.saved) ? "<button type='button' class='btn-accent' data-view='" + index + "'>Xem</button>" : "")
       + (pdf ? "<button type='button' class='btn-open' data-print='" + index + "'>In</button>" : "")
+      + (file.saved ? "<button type='button' class='btn-help' data-folder='" + index + "'>Mở thư mục</button>" : "")
       + (file.saved ? "" : "<button type='button' class='btn-run' data-save='" + index + "'>Tải</button>")
       + "</div>";
   }).join("") + "</div><p><button type='button' class='btn-accent' data-close-result>Đóng kết quả</button></p>";
@@ -204,7 +241,7 @@ function renderResult(boxId, files) {
     button.onclick = async () => {
       const file = files[Number(button.dataset.view)];
       try {
-        const bytes = await savedBytesFor(file);
+        const bytes = await withProcessing("Đang mở " + file.name + "...", () => savedBytesFor(file));
         if (file.mime === "application/pdf") viewPdf(bytes);
         else downloadBytes(file.name, bytes, file.mime);
       } catch (error) {
@@ -215,9 +252,18 @@ function renderResult(boxId, files) {
   box.querySelectorAll("[data-print]").forEach((button) => {
     button.onclick = async () => {
       try {
-        printPdf(await savedBytesFor(files[Number(button.dataset.print)]));
+        printPdf(await withProcessing("Đang chuẩn bị in...", () => savedBytesFor(files[Number(button.dataset.print)])));
       } catch (error) {
         alert(error.message || "Chưa đọc được file trong thư mục.");
+      }
+    };
+  });
+  box.querySelectorAll("[data-folder]").forEach((button) => {
+    button.onclick = async () => {
+      try {
+        await openResultFolder(files[Number(button.dataset.folder)]);
+      } catch {
+        alert("Không mở được thư mục. Kiểm tra thư mục còn trên máy không.");
       }
     };
   });
@@ -460,7 +506,9 @@ async function chooseCsaSource(path) {
   return new Promise((resolve) => {
     const input = $("csa-picker");
     input.value = "";
+    setProcessing("csa-picker", "Đang chờ chọn thư mục và đọc danh sách report...");
     const finish = (files) => {
+      setProcessing("csa-picker", "");
       input.removeEventListener("change", onChange);
       input.removeEventListener("cancel", onCancel);
       resolve(files);
@@ -577,7 +625,7 @@ async function exportClaim() {
     return;
   }
   const allowance = parseAllowance(state.settings.ALLOWANCE);
-  const template = await fetchBytes("templates/Template_Claim.xlsx");
+  const template = await withProcessing("Đang tải mẫu claim...", () => fetchBytes("templates/Template_Claim.xlsx"));
   const canWrite = state.folders.claim && await ensurePermission(state.folders.claim, true);
   const mode = chooseSaveMode(Boolean(canWrite));
   const stamp = todayStamp();
@@ -676,7 +724,7 @@ async function exportClaim() {
     location: state.settings.LOCATION, attachments: state.attachments.map((item) => ({ name: item.name, tag: item.tag })),
   }, new Date().toISOString());
   try {
-    await saveClaimHistory(state.user.uid, state.claimHistory);
+    await withProcessing("Đang lưu lịch sử...", () => saveClaimHistory(state.user.uid, state.claimHistory));
   } catch {
     logClaim(($("claim-log").textContent || "") + "\nChưa lưu được lịch sử lên tài khoản.");
   }
@@ -913,15 +961,12 @@ function openSettings() {
     if (!confirm("Xóa toàn bộ cấu hình và cache thư mục của tài khoản này? Lịch sử vẫn giữ.")) return;
     try {
       const blank = defaultSettings();
-      await saveSettings(state.user.uid, blank);
-      await clearTemplate(state.user.uid, "claim");
-      await clearTemplate(state.user.uid, "ot");
-      await forgetFolder("job");
-      await forgetFolder("claim");
-      await forgetFolder("csa");
-      await forgetFolder("ot");
-      await forgetFolder("csa-dates");
-      await forgetFolder("csa-service-dates");
+      await withProcessing("Đang xóa cấu hình...", async () => {
+        await saveSettings(state.user.uid, blank);
+        await clearTemplate(state.user.uid, "claim");
+        await clearTemplate(state.user.uid, "ot");
+        for (const kind of ["job", "claim", "csa", "ot", "csa-dates", "csa-service-dates"]) await forgetFolder(kind);
+      });
       state.settings = blank;
       state.folders.job = null;
       state.folders.claim = null;
@@ -967,7 +1012,7 @@ function openSettings() {
   };
   const chooseTemplate = async (statusId, description, accept, use) => {
     const [file] = await pickFiles("template", description, accept);
-    if (file) await use(file);
+    if (file) await withProcessing("Đang đọc " + file.name + "...", () => use(file));
     else $(statusId).textContent = "Chưa chọn file. Nếu trình duyệt báo thư mục có file hệ thống, kéo thả file từ thư mục đó vào khung này.";
   };
   $("set-claim-tpl").onclick = () => chooseTemplate("claim-tpl-status", "Excel",
@@ -979,8 +1024,8 @@ function openSettings() {
     event.preventDefault();
     for (const file of [...event.dataTransfer.files]) {
       const name = file.name.toLowerCase();
-      if (name.endsWith(".xlsx")) await useClaimTemplate(file);
-      else if (name.endsWith(".docx")) await useOtTemplate(file);
+      if (name.endsWith(".xlsx")) await withProcessing("Đang đọc " + file.name + "...", () => useClaimTemplate(file));
+      else if (name.endsWith(".docx")) await withProcessing("Đang đọc " + file.name + "...", () => useOtTemplate(file));
     }
   };
   const saveButtons = [...$("popup-body").querySelectorAll("[data-save-settings]")];
@@ -993,7 +1038,7 @@ function openSettings() {
   const save = async () => {
     saveButtons.forEach((button) => { button.disabled = true; });
     try {
-      const problem = await saveSettingsDraft(draft, (text) => showSaveStatus(text, false));
+      const problem = await withProcessing("Đang lưu cấu hình...", () => saveSettingsDraft(draft, (text) => showSaveStatus(text, false)));
       if (problem) showSaveStatus(problem, true);
       else hidePopup();
     } finally {
@@ -1188,7 +1233,7 @@ async function exportOt(printAfter, forms) {
   const expectedDate = await askExpectedDate();
   if (!expectedDate) return;
   if (state.folders.job) await bindJob(state.folders.job, true);
-  const template = await fetchBytes("templates/OT Form.docx");
+  const template = await withProcessing("Đang tải mẫu OT...", () => fetchBytes("templates/OT Form.docx"));
   const issue = await otTemplateIssue(template);
   if (issue) {
     setStatus("ot-status", issue, "bad");
@@ -1255,7 +1300,7 @@ async function exportOt(printAfter, forms) {
   setStatus("ot-status", done, saved.length ? "ok" : "bad");
   $("ot-log").textContent = done;
   state.otHistory = rememberOtExport(state.otHistory, chosen, new Date().toISOString());
-  try { await saveOtHistory(state.user.uid, state.otHistory); } catch { $("ot-log").textContent += " Chưa lưu được lịch sử."; }
+  try { await withProcessing("Đang lưu lịch sử...", () => saveOtHistory(state.user.uid, state.otHistory)); } catch { $("ot-log").textContent += " Chưa lưu được lịch sử."; }
   if (saved.length) {
     const exportedAt = new Date().toISOString();
     const lines = saved.map((item) => ({
@@ -1281,7 +1326,7 @@ async function exportOt(printAfter, forms) {
 
 async function enterApp(user) {
   state.user = user;
-  const data = await loadAccountData(user.uid);
+  const [data, job] = await Promise.all([loadAccountData(user.uid), restoreFolder("job")]);
   state.settings = mergeSettings(defaultSettings(), data.settings || {});
   state.claimHistory = data.claimHistory;
   state.otHistory = data.otHistory;
@@ -1289,7 +1334,7 @@ async function enterApp(user) {
   state.trackingError = data.trackingError || "";
   state.csaFiles = [];
   state.csaFresh = false;
-  state.folders.job = await restoreFolder("job");
+  state.folders.job = job;
   state.folders.claim = null;
   if (state.folders.job) {
     try {
@@ -1300,7 +1345,7 @@ async function enterApp(user) {
   }
   $("auth-screen").classList.add("hidden");
   $("app-screen").classList.remove("hidden");
-  $("who").textContent = state.login || user.email;
+  $("who").textContent = "(" + (state.login || user.email) + ")";
   paintFolderStatus();
   paintOtIdentity();
   renderOtForms();
@@ -1389,13 +1434,14 @@ function showTrackDetail(index) {
 
 function incompleteFieldsHtml(item) {
   const reasons = REASONS.map((reason) => "<option>" + reason + "</option>").join("");
-  return `
+  return `<div id="receipt-short" class="stack hidden">
     <label class="field">Lý do chưa đủ <select id="receipt-reason" class="w-text"><option value="">Chọn</option>${reasons}</select></label>
-    <label class="field">Ghi chú <input id="receipt-note" class="w-text"></label>
-    <label class="field">Ngày dự kiến nhận <input id="receipt-date" class="w-date" type="date" value="${toIsoDate(item.expected_date || "")}"></label>
+    <label id="receipt-note-field" class="field">Ghi chú <input id="receipt-note" class="w-text"></label>
     <label class="field">Chờ nhận thêm
       <select id="receipt-wait" class="w-short"><option value="yes">Có</option><option value="no">Không</option></select>
-    </label>`;
+    </label>
+    <label id="receipt-date-field" class="field">Ngày dự kiến nhận <input id="receipt-date" class="w-date" type="date" value="${toIsoDate(item.expected_date || "")}"></label>
+  </div>`;
 }
 
 function openReceipt(index) {
@@ -1404,13 +1450,30 @@ function openReceipt(index) {
   const body = item.kind === "job"
     ? `<p>Đã nhận ${moneyText(jobReceived(item))}. Còn chờ ${moneyText(jobWaiting(item))}.</p>
        <label class="field">Ngày nhận <input id="receipt-at" class="w-date" type="date" value="${toIsoDate(todayText())}"></label>
-       <label class="field">Số tiền nhận <input id="receipt-amount" class="w-money"></label>`
+       <label class="field">Số tiền nhận <input id="receipt-amount" class="w-money" value="${moneyText(jobWaiting(item))}"></label>`
     : `<p>Đã nhận ${otReceivedHours(item)} giờ. Còn chờ ${otWaitingHours(item)} giờ.</p>
        <label class="field">Ngày nhận <input id="receipt-at" class="w-date" type="date" value="${toIsoDate(todayText())}"></label>
-       ${(item.lines || []).map((line, lineIndex) => line.received ? "" : "<label><input type='checkbox' data-line='" + lineIndex + "'> " + line.request_date + " · " + line.description + " · " + line.hours + " giờ</label>").join("")}`;
+       ${(item.lines || []).map((line, lineIndex) => line.received ? "" : "<label><input type='checkbox' checked data-line='" + lineIndex + "'> " + line.request_date + " · " + line.description + " · " + line.hours + " giờ</label>").join("")}`;
   showPopup("Ghi đợt nhận", `<div class="stack">${body}${incompleteFieldsHtml(item)}<p id="receipt-error" class="skip"></p><button id="receipt-save" class="btn-run" type="button">Lưu đợt</button></div>`);
-  bindMoneyInput($("receipt-amount"));
-  $("receipt-save").onclick = () => saveReceipt(index);
+  const refresh = () => {
+    const short = item.kind === "job"
+      ? parseAllowance($("receipt-amount").value) < jobWaiting(item)
+      : Boolean($("popup-body").querySelector("[data-line]:not(:checked)"));
+    $("receipt-short").classList.toggle("hidden", !short);
+    $("receipt-note-field").classList.toggle("hidden", $("receipt-reason").value !== "Khác");
+    $("receipt-date-field").classList.toggle("hidden", $("receipt-wait").value !== "yes");
+  };
+  bindMoneyInput($("receipt-amount"), refresh);
+  $("popup-body").querySelectorAll("[data-line], #receipt-reason, #receipt-wait").forEach((input) => { input.onchange = refresh; });
+  refresh();
+  $("receipt-save").onclick = async () => {
+    $("receipt-save").disabled = true;
+    try {
+      await saveReceipt(index);
+    } finally {
+      if ($("receipt-save")) $("receipt-save").disabled = false;
+    }
+  };
 }
 
 async function saveReceipt(index) {
@@ -1439,7 +1502,7 @@ async function saveReceipt(index) {
   if (result.item.status === "closed" && !confirm("Đóng khoản này? Phần chưa nhận sẽ không quay lại chờ nhận.")) return;
   const next = state.tracking.slice();
   next[index] = result.item;
-  const ok = await persistTracking(next);
+  const ok = await withProcessing("Đang lưu đợt nhận...", () => persistTracking(next));
   if (!ok) {
     $("receipt-error").textContent = "Chưa lưu được theo dõi lên tài khoản.";
     return;
@@ -1563,31 +1626,42 @@ function bind() {
     $("auth-submit").textContent = "Đăng ký";
   };
   $("auth-submit").onclick = async () => {
-    $("auth-error").textContent = "";
+    const button = $("auth-submit");
+    const registering = state.authMode === "register";
     const login = $("auth-login").value;
     const password = $("auth-password").value;
-    const result = state.authMode === "register"
-      ? await registerAccount(login, password, $("auth-confirm").value)
-      : await loginAccount(login, password);
-    if (!result.ok) {
-      $("auth-error").textContent = result.message;
-      return;
+    const remember = $("auth-remember").checked;
+    $("auth-error").textContent = "";
+    button.disabled = true;
+    try {
+      const result = await withProcessing(registering ? "Đang tạo tài khoản..." : "Đang đăng nhập...", () => (registering
+        ? registerAccount(login, password, $("auth-confirm").value, remember)
+        : loginAccount(login, password, remember)));
+      if (!result.ok) {
+        $("auth-error").textContent = result.message;
+        return;
+      }
+      state.login = result.login;
+      await withProcessing("Đang tải dữ liệu tài khoản...", () => enterApp(result.user));
+      $("auth-password").value = "";
+    } catch {
+      $("auth-error").textContent = "Chưa tải được dữ liệu tài khoản. Kiểm tra mạng rồi thử lại.";
+    } finally {
+      button.disabled = false;
     }
-    state.login = result.login;
-    await enterApp(result.user);
   };
   $("btn-logout").onclick = async () => {
     if (state.settingsDirty && !confirm("Cấu hình chưa lưu. Đăng xuất?")) return;
-    await logoutAccount();
+    await withProcessing("Đang đăng xuất...", logoutAccount);
   };
   $("btn-help").onclick = () => showPopup("Hướng dẫn", `
     <ol>
-      <li>Đăng ký hoặc đăng nhập bằng tên và mật khẩu. Mỗi lần mở lại trang hoặc refresh phải đăng nhập lại.</li>
+      <li>Đăng ký hoặc đăng nhập bằng tên và mật khẩu. Tick Ghi nhớ đăng nhập thì lần sau mở trang không phải nhập lại, chỉ nên dùng trên máy của mình. Không tick thì mở lại trang phải đăng nhập lại.</li>
       <li>Mở Cấu hình. Nhập tên tài khoản Windows để có đường dẫn CSA gốc, bấm Chọn CSA gốc rồi Ctrl+V vào ô Folder (app đã copy sẵn đường dẫn). Bấm Chọn nơi lưu để chọn thư mục lưu file xuất. App hiện hai đường dẫn chứa report và OT, sửa được nhưng phải nằm trong nơi lưu. Chọn Template Claim và Template OT để app đọc thông tin và tự điền, hoặc điền tay. File xuất luôn theo mẫu chuẩn của app. Bấm Lưu ở đầu hoặc cuối trang. Nút Xóa setting xóa cấu hình của tài khoản đang đăng nhập, lịch sử vẫn giữ.</li>
       <li>Tab Claim công tác: bấm Lấy ngày để đọc ngày claim cuối. Không có ngày cũ thì app chọn ngày đầu tháng này, hoặc đầu tháng trước nếu hôm nay trước ngày 5. Bấm Chạy, chọn CSA gốc, app đọc report sau ngày claim cuối. Bấm Chạy lại khi chưa tải lại trang thì có thể quét lại thư mục vừa chọn. Xem trước rồi Xác nhận xuất. Nếu thư mục ngày đã có, app đổi tên thư mục cũ thành tên cũ_backup ngày xuất.</li>
       <li>Tab OT Claim: nhập ca, xem trước, xuất PDF.</li>
-      <li>Khi xuất Job hoặc OT, nhập ngày dự kiến nhận. Tab Theo dõi xem Tổng chờ nhận, Quá hạn, Đã nhận. Bấm khoản để ghi đợt nhận.</li>
-      <li>Trong lúc Chạy hoặc xuất, dòng trạng thái hiện đang làm gì. Xong thì hiện kết quả. File đã lưu vào thư mục thì hiện đường dẫn. Excel đã lưu có nút Xem. PDF đã lưu thì Xem và In từ file trong thư mục. Chỉ khi không ghi được thư mục mới bấm Tải.</li>
+      <li>Khi xuất Job hoặc OT, nhập ngày dự kiến nhận. Tab Theo dõi xem Tổng chờ nhận, Quá hạn, Đã nhận. Bấm Ghi nhận: app điền sẵn đủ số tiền còn chờ. Nhận thiếu thì sửa số tiền, app mới hỏi lý do, có chờ nhận thêm không và ngày dự kiến.</li>
+      <li>Trong lúc Chạy hoặc xuất, dòng trạng thái hiện đang làm gì. Xong thì hiện kết quả. File đã lưu vào thư mục thì hiện đường dẫn. Excel đã lưu có nút Xem. PDF đã lưu thì Xem và In từ file trong thư mục. Mở thư mục hiện hộp thoại Windows ngay tại thư mục đã lưu, chọn file để mở. Chỉ khi không ghi được thư mục mới bấm Tải.</li>
     </ol>`);
   $("btn-settings").onclick = openSettings;
   $("popup-close").onclick = hidePopup;
@@ -1600,7 +1674,7 @@ function bind() {
   });
   $("btn-run").onclick = scanClaim;
   $("btn-export").onclick = exportClaim;
-  $("btn-last-date").onclick = async () => {
+  $("btn-last-date").onclick = () => withProcessing("Đang tìm ngày claim cuối...", async () => {
     const claimDir = await readyClaimFolder();
     const location = normalizeLocation(state.settings.LOCATION) || "HCM";
     const fallback = formatClaimDate(fallbackClaimDate());
@@ -1616,7 +1690,7 @@ function bind() {
     } else {
       setStatus("claim-status", "Đã lấy ngày claim cuối.", "ok");
     }
-  };
+  });
   $("btn-manual").onclick = () => openManualPopup();
   $("btn-attach").onclick = () => {
     showPopup("Đính kèm", `<button id="att-file" type="button" class="btn-accent">Chọn file</button><p class="note">File sẽ gắn vào report của vùng đang chọn ở Chi phí khác, mặc định TINH.</p>`);
@@ -1681,7 +1755,23 @@ async function boot() {
     return;
   }
   bind();
-  await clearRestoredSession();
+  warmDatabase();
+  if (hasRememberedLogin()) {
+    $("auth-submit").disabled = true;
+    try {
+      await withProcessing("Đang mở lại phiên đăng nhập...", async () => {
+        const session = await restoredSession;
+        if (!session) return;
+        state.login = session.login;
+        await enterApp(session.user);
+      });
+    } catch {
+      $("auth-error").textContent = "Chưa tải được dữ liệu tài khoản. Kiểm tra mạng rồi đăng nhập lại.";
+    } finally {
+      $("auth-submit").disabled = false;
+    }
+  }
+  await restoredSession.catch(() => null);
   watchAuth(async (user) => {
     if (user) return;
     $("app-screen").classList.add("hidden");

@@ -1,3 +1,4 @@
+import JSZip from "jszip";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
@@ -459,6 +460,15 @@ describe("templates", () => {
     expect(text).toContain("01:00");
     expect(text).not.toContain("Please replace blue text");
     expect(text).not.toContain("Please refer to the MTVN guideline");
+    const zip = await JSZip.loadAsync(filled);
+    const table = (await zip.file("word/document.xml").async("string")).split("<w:tbl>")[1].split("</w:tbl>")[0];
+    const written = table.split("<w:tc>").filter((cell) => /31\/10\/2026|08:00|17:00|01:00|Dung Quất/.test(cell));
+    expect(written.length).toBeGreaterThan(10);
+    for (const cell of written) {
+      expect(cell).toContain('w:ascii="Arial"');
+      expect(cell).toContain('<w:sz w:val="20"/>');
+      expect(cell).toContain('<w:top w:val="single"');
+    }
     const original = await docxPlainText(template);
     expect(original).toContain("Please replace blue text");
   });

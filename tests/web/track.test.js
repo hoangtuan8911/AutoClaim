@@ -71,6 +71,15 @@ describe("claim tracking", () => {
     expect(closeNote(result.item)).not.toMatch(/còn thiếu/i);
   });
 
+  it("TT08b closing a short receipt needs no expected date", () => {
+    const item = makeJobItem({ label: "Job", due_amount: 450000 }, "30/12/2026", "t1");
+    const short = { at: "26/12/2026", amount: 200000, reason: "Thiếu chứng từ", expected_date: "" };
+    const closed = applyJobReceipt(item, { ...short, wait_more: false });
+    expect(closed.item.status).toBe("closed");
+    expect(closed.item.expected_date).toBe("30/12/2026");
+    expect(applyJobReceipt(item, { ...short, wait_more: true }).ok).toBe(false);
+  });
+
   it("TT09 partial ot receipt keeps date and description", () => {
     const item = makeOtItem([
       { request_date: "25/12/2026", description: "Job A", hours: 1 },

@@ -3,18 +3,23 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AutoClaim</title>
+  <title>Phần mềm Auto Claim</title>
   <link rel="icon" href="assets/logo.png">
+  <link rel="preconnect" href="https://autoclaim-tkb-default-rtdb.asia-southeast1.firebasedatabase.app">
+  <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin>
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/11.0.2/firebase-database.js">
   <link rel="stylesheet" href="css/app.css">
-  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
 </head>
 <body>
   <div id="browser-block" class="auth-wrap hidden">
     <div class="auth-card">
       <img src="assets/logo.png" alt="TaKebong">
-      <h1>AutoClaim</h1>
+      <h1>Phần mềm Auto Claim</h1>
       <p>Cần Chrome hoặc Edge bản mới trên Windows. Trình duyệt này không chọn được thư mục.</p>
     </div>
   </div>
@@ -22,7 +27,8 @@
   <div id="auth-screen" class="auth-wrap">
     <div class="auth-card stack">
       <img src="assets/logo.png" alt="TaKebong">
-      <h1>AutoClaim</h1>
+      <h1>Phần mềm Auto Claim</h1>
+      <p class="note author">Produced by Nick Lại</p>
       <div class="row">
         <button id="tab-login" class="btn-accent" type="button">Đăng nhập</button>
         <button id="tab-register" class="btn-help" type="button">Đăng ký</button>
@@ -30,8 +36,10 @@
       <label class="field">Tên đăng nhập <input id="auth-login" autocomplete="username"></label>
       <label class="field">Mật khẩu <input id="auth-password" type="password" autocomplete="current-password"></label>
       <label id="confirm-wrap" class="field hidden">Nhập lại mật khẩu <input id="auth-confirm" type="password"></label>
+      <label><input id="auth-remember" type="checkbox"> Ghi nhớ đăng nhập trên máy này</label>
       <button id="auth-submit" class="btn-run" type="button">Đăng nhập</button>
       <p class="note">Bản này không khôi phục mật khẩu.</p>
+      <p class="note last-update">Version: 2.0.0</p>
       <p class="note last-update">Last update: 25/12/2026 - 17:11</p>
       <p id="auth-error" class="skip"></p>
     </div>
@@ -41,14 +49,17 @@
     <header>
       <img src="assets/logo.png" alt="TaKebong">
       <div>
-        <h1>AutoClaim</h1>
-        <div class="sub">Bản web · <span id="who"></span></div>
-        <div class="sub last-update">Last update: 25/12/2026 - 17:11</div>
+        <h1>Phần mềm Auto Claim</h1>
+        <div class="sub">Produced by Nick Lại</div>
       </div>
       <div class="spacer"></div>
+      <div class="release">
+        <div>Version: 2.0.0</div>
+        <div>Last update: 25/12/2026 - 17:11</div>
+      </div>
       <button id="btn-help" class="btn-help" type="button">Hướng dẫn</button>
       <button id="btn-settings" class="btn-save" type="button">Cấu hình</button>
-      <button id="btn-logout" class="btn-open" type="button">Đăng xuất</button>
+      <button id="btn-logout" class="btn-open" type="button">Đăng xuất <span id="who"></span></button>
     </header>
     <main>
       <div class="tabs">
@@ -149,6 +160,8 @@
     </main>
   </div>
 
+  <div id="processing" class="processing hidden" role="status"><span class="spinner"></span><span id="processing-text"></span></div>
+
   <div id="popup" class="popup-back hidden">
     <div class="popup">
       <div class="row" style="justify-content:space-between">
@@ -159,7 +172,7 @@
     </div>
   </div>
 
-  <script>
+  <script type="module">
     if (window.pdfjsLib) {
       pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
     }
