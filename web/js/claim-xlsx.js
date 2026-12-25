@@ -71,6 +71,83 @@ function setNumber(cell, value) {
   cell.appendChild(v);
 }
 
+function cellFormula(cell) {
+  const formula = cell ? childrenByName(cell, "f")[0] : null;
+  return formula ? formula.textContent || "" : "";
+}
+
+function numericCellValue(cell) {
+  if (!cell) return 0;
+  const type = cell.getAttribute("t");
+  if (type === "inlineStr" || type === "s" || type === "str") return 0;
+  const v = childrenByName(cell, "v")[0];
+  if (!v || v.textContent === "") return 0;
+  const number = Number(v.textContent);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function setFormulaCache(cell, value, asText) {
+  const formula = childrenByName(cell, "f")[0];
+  if (!formula) return;
+  for (const child of [...cell.childNodes]) {
+    if (child !== formula) cell.removeChild(child);
+  }
+  if (asText) cell.setAttribute("t", "str");
+  else cell.removeAttribute("t");
+  const cached = cell.ownerDocument.createElementNS(cell.namespaceURI, "v");
+  cached.textContent = value == null ? "" : String(value);
+  cell.appendChild(cached);
+}
+
+function accountCode(sheetData, rowNumber) {
+  if (numericCellValue(findCell(sheetData, rowNumber, 4)) > 0) return "7120200";
+  if (numericCellValue(findCell(sheetData, rowNumber, 5)) > 0) return "7220050";
+  if (numericCellValue(findCell(sheetData, rowNumber, 6)) > 0) return "7220100";
+  if (numericCellValue(findCell(sheetData, rowNumber, 7)) > 0) return "7220250";
+  if (numericCellValue(findCell(sheetData, rowNumber, 8)) > 0) return "7220350";
+  return " ";
+}
+
+function rowTotal(sheetData, rowNumber) {
+  let total = 0;
+  for (let column = 3; column <= 9; column += 1) total += numericCellValue(findCell(sheetData, rowNumber, column));
+  return total;
+}
+
+function cacheClaimFormulas(sheetData) {
+  for (let row = 13; row <= 44; row += 1) {
+    const totalCell = findCell(sheetData, row, 10);
+    if (cellFormula(totalCell).startsWith("SUM(")) setFormulaCache(totalCell, rowTotal(sheetData, row), false);
+    const accountCell = findCell(sheetData, row, 14);
+    if (cellFormula(accountCell).startsWith("IF(")) setFormulaCache(accountCell, accountCode(sheetData, row), true);
+  }
+  for (let column = 4; column <= 10; column += 1) {
+    const totalCell = findCell(sheetData, 45, column);
+    if (!cellFormula(totalCell).startsWith("SUM(")) continue;
+    let total = 0;
+    for (let row = 13; row <= 44; row += 1) {
+      const cell = findCell(sheetData, row, column);
+      total += column === 10 && cellFormula(cell) ? Number(childrenByName(cell, "v")[0]?.textContent || 0) : numericCellValue(cell);
+    }
+    setFormulaCache(totalCell, total, false);
+  }
+  const grand = findCell(sheetData, 47, 10);
+  if (cellFormula(grand) === "J45+J46") {
+    const top = findCell(sheetData, 45, 10);
+    const extra = numericCellValue(findCell(sheetData, 46, 10));
+    const topValue = top && childrenByName(top, "v")[0] ? Number(childrenByName(top, "v")[0].textContent || 0) : 0;
+    setFormulaCache(grand, topValue + extra, false);
+  }
+}
+
+async function ensureFullCalc(zip) {
+  const workbook = xmlDoc(await zip.file("xl/workbook.xml").async("string"));
+  const calc = allByName(workbook, "calcPr")[0];
+  if (!calc) return;
+  calc.setAttribute("fullCalcOnLoad", "1");
+  zip.file("xl/workbook.xml", xmlText(workbook));
+}
+
 function ensureCell(sheetData, rowNumber, colNumber, ns) {
   let row = childrenByName(sheetData, "row").find((item) => Number(item.getAttribute("r")) === rowNumber);
   if (!row) {
@@ -143,6 +220,12 @@ export async function claimSheetValue(bytes, rowNumber, colNumber) {
   return cell ? cellValue(cell, sheet.strings) : "";
 }
 
+export async function claimSheetFormula(bytes, rowNumber, colNumber) {
+  const sheet = await claimSheetDoc(bytes);
+  if (!sheet) return "";
+  return cellFormula(findCell(sheet.sheetData, rowNumber, colNumber));
+}
+
 export async function fillClaimWorkbook(templateBytes, settings, rows, isTinh, allowance) {
   const zip = await loadZip(templateBytes);
   const sheetPath = await sheetPathForClaim(zip);
@@ -168,7 +251,8 @@ export async function fillClaimWorkbook(templateBytes, settings, rows, isTinh, a
     setInline(ensureCell(sheetData, row, 1, ns), item.date || "");
     if (item.manual) {
       setInline(ensureCell(sheetData, row, 2, ns), item.description || "");
-      if (item.invoice) setInline(ensureCell(sheetData, row, 3, ns), item.invoice);
+      const invoice = String(item.invoice || "").trim();
+      if (invoice && invoice !== "Không có hóa đơn") setInline(ensureCell(sheetData, row, 3, ns), invoice);
       for (const [column, number] of Object.entries(item.amounts || {})) {
         setNumber(ensureCell(sheetData, row, Number(column), ns), number);
       }
@@ -181,7 +265,9 @@ export async function fillClaimWorkbook(templateBytes, settings, rows, isTinh, a
     }
   });
 
+  cacheClaimFormulas(sheetData);
   zip.file(sheetPath, xmlText(sheetDoc));
+  await ensureFullCalc(zip);
   return zip.generateAsync({ type: "uint8array" });
 }
 

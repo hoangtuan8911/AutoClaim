@@ -10,7 +10,7 @@ import {
   calculate, buildReason, clockIssue, TIME_CHOICES, endDateForCount, rememberOtExport, parseDate,
   batchFiles, exportBlockMessage, addHoliday, removeHoliday, holidayColumns,
 } from "../../web/js/ot-logic.js";
-import { workbookHasClaimSheet, fillClaimWorkbook, claimSheetHasMedia, claimAmountColumns, claimSheetValue } from "../../web/js/claim-xlsx.js";
+import { workbookHasClaimSheet, fillClaimWorkbook, claimSheetHasMedia, claimAmountColumns, claimSheetValue, claimSheetFormula } from "../../web/js/claim-xlsx.js";
 import { fillOtDocx, docxPlainText, otTemplateIssue } from "../../web/js/ot-docx.js";
 
 const HOLIDAYS = [
@@ -156,7 +156,8 @@ describe("other costs", () => {
     expect(manualCostType("entertain").column).toBe(5);
     expect(manualCostType("transport").column).toBe(7);
     expect(manualCostType("other").column).toBe(9);
-    expect(manualInvoiceText(true, "")).toBe("Không có hóa đơn");
+    expect(manualInvoiceText(true, "")).toBe("");
+    expect(manualInvoiceText(false, "12345")).toBe("12345");
     expect(manualRowProblems({ date: "08/12/2026", description: "KS Mường Thanh", typeId: "hotel", amount: 850000, noInvoice: false, invoice: "" })[0]).toMatch(/hóa đơn/);
     expect(manualRowProblems({ date: "08/12/2026", description: "", typeId: "hotel", amount: 850000, noInvoice: true, invoice: "" })[0]).toMatch(/nội dung/);
     expect(manualRowProblems({ date: "08/12/2026", description: "KS Mường Thanh", typeId: "hotel", amount: 850000, noInvoice: true, invoice: "" })).toEqual([]);
@@ -301,8 +302,33 @@ describe("templates", () => {
     }, [
       { manual: true, date: "08/12/2026", description: "KS Mường Thanh", invoice: "Không có hóa đơn", amounts: { 6: 850000 } },
     ], true, 120000);
-    expect(await claimSheetValue(withInvoice, 13, 3)).toBe("Không có hóa đơn");
+    expect(await claimSheetValue(withInvoice, 13, 3)).toBe("");
     expect(Number(await claimSheetValue(withInvoice, 13, 6))).toBe(850000);
+  });
+
+  it("caches claim totals and leaves the invoice cell empty", async () => {
+    const bytes = new Uint8Array(readFileSync("web/templates/Template_Claim.xlsx"));
+    const filled = await fillClaimWorkbook(bytes, {
+      STAFF_NAME_VI: "A", STAFF_NAME_EN: "B", EMP_CODE: "1",
+      ACCOUNT: "2", BANK: "3", BRANCH: "4",
+    }, [
+      { date: "23/12/2026", company: "Amos", state: "Dong Nai", is_main: false, allowance: 120000 },
+      { manual: true, date: "23/12/2026", description: "KS", invoice: "12345", amounts: { 6: 800000 } },
+      { manual: true, date: "23/12/2026", description: "Khóa máy", invoice: "", noInvoice: true, amounts: { 9: 500000 } },
+    ], true, 120000);
+    expect(await claimSheetFormula(filled, 13, 10)).toBe("SUM(C13:I13)");
+    expect(await claimSheetFormula(filled, 13, 14)).toMatch(/^IF\(D13>0/);
+    expect(Number(await claimSheetValue(filled, 13, 10))).toBe(120000);
+    expect(await claimSheetValue(filled, 13, 14)).toBe("7120200");
+    expect(Number(await claimSheetValue(filled, 14, 10))).toBe(800000);
+    expect(await claimSheetValue(filled, 14, 14)).toBe("7220100");
+    expect(await claimSheetValue(filled, 14, 3)).toBe("12345");
+    expect(Number(await claimSheetValue(filled, 15, 10))).toBe(500000);
+    expect(String(await claimSheetValue(filled, 15, 14)).trim()).toBe("");
+    expect(await claimSheetValue(filled, 15, 3)).toBe("");
+    expect(Number(await claimSheetValue(filled, 45, 10))).toBe(1420000);
+    expect(await claimSheetFormula(filled, 45, 10)).toBe("SUM(J13:J44)");
+    expect(Number(await claimSheetValue(filled, 47, 10))).toBe(1420000);
   });
 
   it("TW53 fill OT docx", async () => {

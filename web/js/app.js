@@ -21,7 +21,7 @@ import { watchAuth, registerAccount, loginAccount, logoutAccount } from "./auth.
 import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, saveTemplate, saveTracking } from "./store.js";
 import {
   supportsFolders, pickFolder, restoreFolder, ensurePermission, walkPdfs,
-  findClaimDates, getDirectory, writeFile, fileExists, removeDirectory, downloadBytes, listChildNames,
+  findClaimDates, getDirectory, writeFile, fileExists, removeDirectory, downloadBytes, listChildNames, readSavedFile,
 } from "./folders.js";
 import { extractPdfText, buildReportPdf } from "./claim-pdf.js";
 import { fillClaimWorkbook, workbookHasClaimSheet, claimAmountColumns } from "./claim-xlsx.js";
@@ -167,6 +167,18 @@ function printPdf(bytes) {
   frame.onload = () => frame.contentWindow.print();
 }
 
+async function pdfBytesFor(file) {
+  if (!file.saved) return file.bytes;
+  const allowed = await ensurePermission(file.root, false);
+  if (!allowed) throw new Error("Chưa đọc được file trong thư mục.");
+  try {
+    return await readSavedFile(file.root, file.parts, file.name);
+  } catch (error) {
+    if (error && error.message === "Chưa đọc được file trong thư mục.") throw error;
+    throw new Error("Không thấy file.");
+  }
+}
+
 function renderResult(boxId, files) {
   const box = $(boxId);
   if (!files.length) {
@@ -177,15 +189,29 @@ function renderResult(boxId, files) {
   box.classList.remove("hidden");
   box.innerHTML = "<h3>Kết quả xuất</h3>" + files.map((file, index) => {
     const pdf = file.mime === "application/pdf";
-    return "<div class='result-row'><span>" + escapeHtml(file.name) + "</span>"
+    const path = file.saved && file.path ? "<span>" + escapeHtml(file.path) + "</span>" : "";
+    return "<div class='result-row'><span>" + escapeHtml(file.name) + "</span>" + path
       + (pdf ? "<button type='button' class='btn-accent' data-view='" + index + "'>Xem</button><button type='button' class='btn-open' data-print='" + index + "'>In</button>" : "")
-      + "<button type='button' class='btn-run' data-save='" + index + "'>Tải</button></div>";
+      + (file.saved ? "" : "<button type='button' class='btn-run' data-save='" + index + "'>Tải</button>")
+      + "</div>";
   }).join("") + "<p><button type='button' class='btn-accent' data-close-result>Đóng kết quả</button></p>";
   box.querySelectorAll("[data-view]").forEach((button) => {
-    button.onclick = () => viewPdf(files[Number(button.dataset.view)].bytes);
+    button.onclick = async () => {
+      try {
+        viewPdf(await pdfBytesFor(files[Number(button.dataset.view)]));
+      } catch (error) {
+        alert(error.message || "Chưa đọc được file trong thư mục.");
+      }
+    };
   });
   box.querySelectorAll("[data-print]").forEach((button) => {
-    button.onclick = () => printPdf(files[Number(button.dataset.print)].bytes);
+    button.onclick = async () => {
+      try {
+        printPdf(await pdfBytesFor(files[Number(button.dataset.print)]));
+      } catch (error) {
+        alert(error.message || "Chưa đọc được file trong thư mục.");
+      }
+    };
   });
   box.querySelectorAll("[data-save]").forEach((button) => {
     button.onclick = () => {
@@ -400,12 +426,27 @@ function chooseCsaFolder() {
   });
 }
 
+async function copyCsaPath(path) {
+  try {
+    await navigator.clipboard.writeText(path);
+    return true;
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = path;
+    document.body.appendChild(area);
+    area.select();
+    const copied = document.execCommand("copy");
+    area.remove();
+    return copied;
+  }
+}
+
 function confirmCsaScan() {
   return new Promise((resolve) => {
     showPopup("Xác nhận thư mục CSA", `
       <div class="stack">
         <label class="field">Đường dẫn CSA <input id="csa-path" class="w-path" value="${escapeHtml(savedCsaPath())}"></label>
-        <p class="note">Sửa đường dẫn nếu chưa đúng. Sau khi xác nhận, chọn lại thư mục này để lấy cả file mới.</p>
+        <p class="note">Sửa đường dẫn nếu chưa đúng. Bấm Xác nhận quét thì app copy đường dẫn này. Hộp chọn thư mục vẫn mở thư mục lần trước. Dán đường dẫn vào thanh địa chỉ của hộp chọn, nhấn Enter, rồi chọn đúng thư mục ở cuối đường dẫn.</p>
         <p id="csa-path-error" class="skip"></p>
         <button id="csa-confirm" class="btn-run" type="button">Xác nhận quét</button>
       </div>`);
@@ -416,12 +457,14 @@ function confirmCsaScan() {
         $("csa-path-error").textContent = "Nhập đường dẫn thư mục CSA.";
         return;
       }
+      const copied = await copyCsaPath(path);
       try {
         await saveCsaPath(path);
       } catch {
         $("csa-path-error").textContent = "Chưa lưu được đường dẫn CSA. Kiểm tra mạng rồi thử lại.";
         return;
       }
+      if (!copied) alert("Chưa copy được đường dẫn CSA. Anh copy giúp từ ô đường dẫn, rồi dán vào hộp chọn thư mục.");
       state.popupDone = null;
       hidePopup();
       resolve(path);
@@ -553,14 +596,30 @@ async function exportClaim() {
       const xlsx = await fillClaimWorkbook(template, state.settings, meta.rows, meta.is_tinh, allowance);
       const xlsxName = claimExcelName(tag);
       if (dayDir) await writeFile(dayDir, xlsxName, xlsx);
-      files.push({ name: xlsxName, bytes: xlsx, mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+      files.push({
+        name: xlsxName,
+        bytes: xlsx,
+        mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        saved: Boolean(dayDir),
+        path: dayDir ? [state.folders.claim.name, tag, stamp, xlsxName].join("/") : "",
+        root: dayDir ? state.folders.claim : null,
+        parts: dayDir ? [tag, stamp] : [],
+      });
       setStatus("claim-status", "Đang xuất PDF " + tag, "busy");
       await paintSoon();
       const pdf = await buildReportPdf(meta.rows, state.attachments.filter((item) => item.tag === tag));
       if (pdf) {
         const pdfName = claimPdfName(tag);
         if (dayDir) await writeFile(dayDir, pdfName, pdf);
-        files.push({ name: pdfName, bytes: pdf, mime: "application/pdf" });
+        files.push({
+          name: pdfName,
+          bytes: pdf,
+          mime: "application/pdf",
+          saved: Boolean(dayDir),
+          path: dayDir ? [state.folders.claim.name, tag, stamp, pdfName].join("/") : "",
+          root: dayDir ? state.folders.claim : null,
+          parts: dayDir ? [tag, stamp] : [],
+        });
       } else {
         missingPdf.push(tag);
       }
@@ -623,7 +682,7 @@ function settingsFormHtml() {
         <select id="set-location" class="w-short"><option value="">Chọn</option><option ${s.LOCATION === "HCM" ? "selected" : ""}>HCM</option><option ${s.LOCATION === "HN" ? "selected" : ""}>HN</option></select>
       </label>
       <label class="field">Đường dẫn CSA <input id="set-csa" class="w-path" value="${escapeHtml(savedCsaPath())}"></label>
-      <p class="note">Lưu đường dẫn CSA theo tài khoản. Mỗi lần Chạy, app hiện lại đường dẫn này để xác nhận, rồi chọn lại thư mục để lấy file mới.</p>
+      <p class="note">Lưu đường dẫn CSA theo tài khoản. Mỗi lần Chạy, app hiện lại đường dẫn này để xác nhận và copy sẵn. Hộp chọn thư mục mở thư mục lần trước, nên dán đường dẫn vào thanh địa chỉ rồi chọn lại thư mục CSA.</p>
       <div class="row">
         <button type="button" class="btn-accent" id="pick-claim">Chọn thư mục lưu claim</button>
         <button type="button" class="btn-accent" id="pick-ot">Chọn thư mục lưu OT</button>
@@ -966,7 +1025,16 @@ async function exportOt(printAfter, forms) {
           }
           await writeFile(state.folders.ot, file.pdf_name, pdf);
         }
-        saved.push({ name: file.pdf_name, bytes: pdf, file, break_time: plan.break_time });
+        saved.push({
+          name: file.pdf_name,
+          bytes: pdf,
+          file,
+          break_time: plan.break_time,
+          saved: Boolean(canWrite),
+          path: canWrite ? state.folders.ot.name + "/" + file.pdf_name : "",
+          root: canWrite ? state.folders.ot : null,
+          parts: [],
+        });
       }
     }
   } catch (error) {
@@ -976,9 +1044,17 @@ async function exportOt(printAfter, forms) {
     return;
   }
   setOtBusy(false);
-  state.otFiles = saved.map((item) => ({ name: item.name, bytes: item.bytes, mime: "application/pdf" }));
+  state.otFiles = saved.map((item) => ({
+    name: item.name,
+    bytes: item.bytes,
+    mime: "application/pdf",
+    saved: item.saved,
+    path: item.path,
+    root: item.root,
+    parts: item.parts,
+  }));
   renderResult("ot-result", state.otFiles);
-  const where = canWrite ? ("thư mục " + state.folders.ot.name) : "khối Kết quả xuất, bấm Xem, In hoặc Tải từng file";
+  const where = canWrite ? ("thư mục " + state.folders.ot.name) : "khối Kết quả xuất, bấm Tải hoặc Xem từng file";
   const done = "Xong. Đã tạo " + saved.map((item) => item.name).join(", ") + ". Nơi lưu: " + where + ".";
   setStatus("ot-status", done, saved.length ? "ok" : "bad");
   $("ot-log").textContent = done;
@@ -1175,7 +1251,7 @@ function blankManualDraft() {
 }
 
 function draftFromManual(row) {
-  const noInvoice = row.invoice === "Không có hóa đơn";
+  const noInvoice = Boolean(row.noInvoice) || row.invoice === "Không có hóa đơn";
   return {
     date: row.date || "",
     description: row.description || "",
@@ -1257,6 +1333,7 @@ function renderManualPopup(drafts) {
         description: String(draft.description || "").trim(),
         tag: draft.tag || "TINH",
         invoice: manualInvoiceText(draft.noInvoice, draft.invoice),
+        noInvoice: Boolean(draft.noInvoice),
         amounts: { [type.column]: draft.amount },
       });
     }
@@ -1305,10 +1382,10 @@ function bind() {
     <ol>
       <li>Đăng ký hoặc đăng nhập bằng tên và mật khẩu.</li>
       <li>Mở Cấu hình, điền thông tin, lưu đường dẫn CSA, chọn thư mục lưu claim và OT.</li>
-      <li>Tab Claim công tác: chọn ngày claim cuối, bấm Chạy, kiểm tra hoặc sửa đường dẫn CSA, chọn lại thư mục đó, xem trước, rồi Xác nhận xuất.</li>
+      <li>Tab Claim công tác: chọn ngày claim cuối, bấm Chạy, kiểm tra hoặc sửa đường dẫn CSA, bấm Xác nhận quét. App copy đường dẫn. Dán vào thanh địa chỉ của hộp chọn thư mục, nhấn Enter, chọn đúng thư mục đó, xem trước, rồi Xác nhận xuất.</li>
       <li>Tab OT Claim: nhập ca, xem trước, xuất PDF.</li>
       <li>Khi xuất Job hoặc OT, nhập ngày dự kiến nhận. Tab Theo dõi xem Tổng chờ nhận, Quá hạn, Đã nhận. Bấm khoản để ghi đợt nhận.</li>
-      <li>Trong lúc Chạy hoặc xuất, dòng trạng thái hiện đang làm gì. Xong thì hiện kết quả. PDF có nút Xem và In. Nếu không ghi được thư mục, bấm Tải từng file trong khối Kết quả xuất.</li>
+      <li>Trong lúc Chạy hoặc xuất, dòng trạng thái hiện đang làm gì. Xong thì hiện kết quả. File đã lưu vào thư mục thì hiện đường dẫn. PDF đã lưu thì Xem và In từ file trong thư mục. Chỉ khi không ghi được thư mục mới bấm Tải.</li>
     </ol>`);
   $("btn-settings").onclick = openSettings;
   $("popup-close").onclick = hidePopup;

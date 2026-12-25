@@ -465,7 +465,7 @@ export function manualCostType(id) {
 }
 
 export function manualInvoiceText(noInvoice, invoice) {
-  return noInvoice ? "Không có hóa đơn" : String(invoice || "").trim();
+  return noInvoice ? "" : String(invoice || "").trim();
 }
 
 export function manualTypeIdFromAmounts(amounts) {
