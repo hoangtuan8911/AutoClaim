@@ -7,7 +7,7 @@ import {
   folderLeafName, jobPathFromOutput, backupFolderName, fieldsFromClaimTemplate,
   looksLikeClaimFolder, csaSourcePath, isCsaDestPath,
   csaRelativePath, csaFilesToScan, serviceDateRecord, knownOldReport, relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate,
-  fieldProblems, todayStamp, newerFolderNames, PDF_DATE_FORMATS, employeeCodeForEnglishName,
+  fieldProblems, todayStamp, minuteStamp, newerFolderNames, PDF_DATE_FORMATS, employeeCodeForEnglishName,
 } from "./claim-logic.js";
 import {
   parseDate, parseClock, combine, calculate, batchFiles, buildReason, clockIssue,
@@ -24,7 +24,7 @@ import { watchAuth, registerAccount, loginAccount, logoutAccount, restoredSessio
 import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, clearTemplate, saveTracking, warmDatabase } from "./store.js";
 import {
   supportsFolders, pickFolder, pickFiles, browseFolder, rememberFolder, readServiceDates, rememberServiceDates, restoreFolder, getNestedDirectory, ensurePermission,
-  findClaimDates, getDirectory, writeFile, fileExists, removeDirectory, downloadBytes, listChildNames, readSavedFile,
+  findClaimDates, getDirectory, writeFile, fileExists, downloadBytes, listChildNames, readSavedFile,
   forgetFolder, directoryExists, backupDirectory,
 } from "./folders.js";
 import { extractPdfText, buildReportPdf } from "./claim-pdf.js";
@@ -632,6 +632,7 @@ async function exportClaim() {
   const saved = [];
   const files = [];
   const missingPdf = [];
+  const backups = [];
   setClaimBusy(true);
   try {
     for (const [tag, meta] of Object.entries(groups)) {
@@ -642,22 +643,18 @@ async function exportClaim() {
         const lastDate = parseClaimDate(lastText);
         let tagDir;
         try { tagDir = await state.folders.claim.getDirectoryHandle(tag); } catch { tagDir = null; }
-        if (tagDir && lastDate) {
-          const newer = newerFolderNames(await listChildNames(tagDir), lastDate);
-          if (newer.length) {
-            const ok = confirm("Có thư mục kết quả mới hơn ngày claim cuối: " + newer.join(", ") + ". Xóa rồi xuất?");
-            if (!ok) continue;
-            for (const name of newer) await removeDirectory(tagDir, name);
-          }
-        }
+        const newer = tagDir && lastDate ? newerFolderNames(await listChildNames(tagDir), lastDate).filter((name) => name !== stamp) : [];
+        if (newer.length && !confirm("Có thư mục kết quả mới hơn ngày claim cuối: " + newer.join(", ") + ". Đổi tên thành backup rồi xuất?")) continue;
         const outTag = await getDirectory(state.folders.claim, tag, true);
-        if (await directoryExists(outTag, stamp)) {
-          const backup = backupFolderName(stamp, stamp, await listChildNames(outTag));
+        for (const name of [...newer, stamp]) {
+          if (!(await directoryExists(outTag, name))) continue;
+          const backup = backupFolderName(name, minuteStamp(), await listChildNames(outTag));
           try {
-            await backupDirectory(outTag, stamp, backup);
+            await withProcessing("Đang đổi tên thư mục cũ thành " + backup + "...", () => backupDirectory(outTag, name, backup));
           } catch {
-            throw new Error("Chưa đổi tên được thư mục cũ " + stamp + ". Không ghi đè.");
+            throw new Error("Chưa đổi tên được thư mục cũ " + name + ". Không ghi đè.");
           }
+          backups.push(tag + "/" + backup);
         }
         dayDir = await getDirectory(outTag, stamp, true);
       }
@@ -705,7 +702,8 @@ async function exportClaim() {
         ? "thư mục " + state.folders.claim.name
         : "khối Kết quả xuất, bấm Tải hoặc Xem từng file";
       const done = "Xong. Đã tạo " + files.map((file) => file.name).join(", ") + ". Nơi lưu: " + where + "."
-        + (missingPdf.length ? " Thiếu PDF nhóm " + missingPdf.join(", ") + "." : "");
+        + (missingPdf.length ? " Thiếu PDF nhóm " + missingPdf.join(", ") + "." : "")
+        + (backups.length ? " Thư mục cũ đã đổi tên: " + backups.join(", ") + "." : "");
       setStatus("claim-status", done, missingPdf.length ? "bad" : "ok");
       logClaim(done);
     }
@@ -1658,7 +1656,7 @@ function bind() {
     <ol>
       <li>Đăng ký hoặc đăng nhập bằng tên và mật khẩu. Tick Ghi nhớ đăng nhập thì lần sau mở trang không phải nhập lại, chỉ nên dùng trên máy của mình. Không tick thì mở lại trang phải đăng nhập lại.</li>
       <li>Mở Cấu hình. Nhập tên tài khoản Windows để có đường dẫn CSA gốc, bấm Chọn CSA gốc rồi Ctrl+V vào ô Folder (app đã copy sẵn đường dẫn). Bấm Chọn nơi lưu để chọn thư mục lưu file xuất. App hiện hai đường dẫn chứa report và OT, sửa được nhưng phải nằm trong nơi lưu. Chọn Template Claim và Template OT để app đọc thông tin và tự điền, hoặc điền tay. File xuất luôn theo mẫu chuẩn của app. Bấm Lưu ở đầu hoặc cuối trang. Nút Xóa setting xóa cấu hình của tài khoản đang đăng nhập, lịch sử vẫn giữ.</li>
-      <li>Tab Claim công tác: bấm Lấy ngày để đọc ngày claim cuối. Không có ngày cũ thì app chọn ngày đầu tháng này, hoặc đầu tháng trước nếu hôm nay trước ngày 5. Bấm Chạy, chọn CSA gốc, app đọc report sau ngày claim cuối. Bấm Chạy lại khi chưa tải lại trang thì có thể quét lại thư mục vừa chọn. Xem trước rồi Xác nhận xuất. Nếu thư mục ngày đã có, app đổi tên thư mục cũ thành tên cũ_backup ngày xuất.</li>
+      <li>Tab Claim công tác: bấm Lấy ngày để đọc ngày claim cuối. Không có ngày cũ thì app chọn ngày đầu tháng này, hoặc đầu tháng trước nếu hôm nay trước ngày 5. Bấm Chạy, chọn CSA gốc, app đọc report sau ngày claim cuối. Bấm Chạy lại khi chưa tải lại trang thì có thể quét lại thư mục vừa chọn. Xem trước rồi Xác nhận xuất. Nếu thư mục ngày đã có, app đổi tên thư mục cũ thành tên cũ_backup kèm ngày giờ xuất (ví dụ 20261225_backup202612251753), không xóa.</li>
       <li>Tab OT Claim: nhập ca, xem trước, xuất PDF.</li>
       <li>Khi xuất Job hoặc OT, nhập ngày dự kiến nhận. Tab Theo dõi xem Tổng chờ nhận, Quá hạn, Đã nhận. Bấm Ghi nhận: app điền sẵn đủ số tiền còn chờ. Nhận thiếu thì sửa số tiền, app mới hỏi lý do, có chờ nhận thêm không và ngày dự kiến.</li>
       <li>Trong lúc Chạy hoặc xuất, dòng trạng thái hiện đang làm gì. Xong thì hiện kết quả. File đã lưu vào thư mục thì hiện đường dẫn. Excel đã lưu có nút Xem. PDF đã lưu thì Xem và In từ file trong thư mục. Mở thư mục hiện hộp thoại Windows ngay tại thư mục đã lưu, chọn file để mở. Chỉ khi không ghi được thư mục mới bấm Tải.</li>

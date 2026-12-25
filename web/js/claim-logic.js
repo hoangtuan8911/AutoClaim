@@ -633,8 +633,8 @@ export function isCsaDestPath(path) {
   return leaf === "csa" || leaf === "csa_sync";
 }
 
-export function backupFolderName(folderName, dayStamp, existingNames) {
-  const base = String(folderName || "") + "_backup" + String(dayStamp || "");
+export function backupFolderName(folderName, stamp, existingNames) {
+  const base = String(folderName || "") + "_backup" + String(stamp || "");
   const used = new Set(existingNames || []);
   if (!used.has(base)) return base;
   let index = 2;
@@ -733,6 +733,10 @@ export function todayStamp(date = new Date()) {
   const m = String(date.getMonth() + 1).padStart(2, "0");
   const d = String(date.getDate()).padStart(2, "0");
   return "" + y + m + d;
+}
+
+export function minuteStamp(date = new Date()) {
+  return todayStamp(date) + String(date.getHours()).padStart(2, "0") + String(date.getMinutes()).padStart(2, "0");
 }
 
 export function newerFolderNames(folderNames, lastDate) {
