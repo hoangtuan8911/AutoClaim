@@ -6,7 +6,7 @@ import {
   manualInvoiceText, manualRowEmpty, manualRowProblems, manualTypeIdFromAmounts, claimExcelName, claimPdfName,
   folderLeafName, jobPathFromOutput, shouldCopyPdf, backupFolderName, fieldsFromClaimTemplate,
   looksLikeClaimFolder, csaSourcePath, isCsaDestPath, parentFolderPath,
-  csaRelativePath, csaFilesToSync, withSourceDates, relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate,
+  csaRelativePath, csaFilesToSync, withSourceDates, serviceDateRecord, knownOldReport, relativeParts, rebasePath, savePaths, savePathProblem, fallbackClaimDate,
   fieldProblems, todayStamp, newerFolderNames, PDF_DATE_FORMATS, employeeCodeForEnglishName,
 } from "./claim-logic.js";
 import {
@@ -23,7 +23,7 @@ import {
 import { watchAuth, registerAccount, loginAccount, logoutAccount, clearRestoredSession } from "./auth.js";
 import { loadAccountData, saveSettings, saveClaimHistory, saveOtHistory, saveTemplate, clearTemplate, saveTracking } from "./store.js";
 import {
-  supportsFolders, pickFolder, rememberFolder, readCsaDates, rememberCsaDates, restoreFolder, getNestedDirectory, ensurePermission, walkPdfs,
+  supportsFolders, pickFolder, rememberFolder, readCsaDates, rememberCsaDates, readServiceDates, rememberServiceDates, restoreFolder, getNestedDirectory, ensurePermission, walkPdfs,
   findClaimDates, getDirectory, writeFile, fileExists, removeDirectory, downloadBytes, listChildNames, readSavedFile,
   forgetFolder, directoryExists, backupDirectory, openCsaDest,
 } from "./folders.js";
@@ -581,7 +581,10 @@ async function scanClaim() {
       synced = await walkPdfs(state.folders.csa);
     }
     const chosen = withSourceDates(synced, await readCsaDates());
-    const candidates = chosen.filter((item) => isCandidatePdf(item.name) && shouldReadClaimPdf(item.created, cutoff));
+    const serviceDates = await readServiceDates();
+    const dateFormat = state.settings.PDF_DATE_FORMAT;
+    const candidates = chosen.filter((item) => isCandidatePdf(item.name) && shouldReadClaimPdf(item.created, cutoff)
+      && !knownOldReport(item, serviceDates[item.path], cutoff, dateFormat));
     const pdfs = [];
     for (let index = 0; index < candidates.length; index += 1) {
       const item = candidates[index];
@@ -602,6 +605,8 @@ async function scanClaim() {
         text,
       });
     }
+    const records = pdfs.map((pdf) => [pdf.path, serviceDateRecord(pdf, location, dateFormat)]).filter(([, record]) => record);
+    await rememberServiceDates(Object.fromEntries(records));
     const [, modes] = modesForScope(scope, location);
     if (modes[location]) modes[location].last_date = parseClaimDate(readDateValue("city-date"));
     if (modes.TINH) modes.TINH.last_date = parseClaimDate(readDateValue("province-date"));
@@ -613,8 +618,11 @@ async function scanClaim() {
     if (!pdfs.length) lines.push("Không có report nào sau ngày " + formatClaimDate(cutoff) + ".");
     logClaim(lines.join("\n") || "Không có dữ liệu mới.");
     const taken = Object.values(result.groups).reduce((sum, meta) => sum + meta.rows.length, 0);
-    setStatus("claim-status", "Xong. Lấy " + taken + " dòng, loại " + result.skips.length + " report.", "ok");
-    if (result.skips.length) showSkipPopup(result.skips);
+    const skips = result.skips.filter((item) => item.short !== "Ngày cũ");
+    const old = result.skips.length - skips.length;
+    setStatus("claim-status", "Xong. Lấy " + taken + " dòng, loại " + skips.length + " report"
+      + (old ? ", bỏ qua " + old + " report cũ" : "") + ".", "ok");
+    if (skips.length) showSkipPopup(skips);
   } catch (error) {
     setStatus("claim-status", error.message || "Không đọc được report.", "bad");
     logClaim(error.message || "Không đọc được report.");
@@ -990,6 +998,7 @@ function openSettings() {
       await forgetFolder("csa");
       await forgetFolder("ot");
       await forgetFolder("csa-dates");
+      await forgetFolder("csa-service-dates");
       state.settings = blank;
       state.claimTemplate = null;
       state.otTemplate = null;

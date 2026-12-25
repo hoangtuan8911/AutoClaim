@@ -60,6 +60,14 @@ export async function rememberCsaDates(dates) {
   await idbSet("csa-dates", { ...await readCsaDates(), ...dates });
 }
 
+export async function readServiceDates() {
+  return await idbGet("csa-service-dates") || {};
+}
+
+export async function rememberServiceDates(dates) {
+  await idbSet("csa-service-dates", { ...await readServiceDates(), ...dates });
+}
+
 export async function restoreFolder(kind) {
   const handle = await idbGet(kind);
   if (!handle) return null;
