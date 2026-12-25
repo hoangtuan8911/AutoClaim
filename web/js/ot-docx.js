@@ -14,26 +14,53 @@ function cellText(cell) {
   return allByName(cell, "t").map((node) => node.textContent || "").join("").replace(/\s+/g, " ").trim();
 }
 
-function setCellText(cell, text) {
-  const paragraphs = childrenByName(cell, "p");
-  const first = paragraphs[0];
+const VALUE_COLOR = "0070C0";
+const CELL_PROPS_AFTER_BORDERS = ["shd", "noWrap", "tcMar", "textDirection", "tcFitText", "vAlign", "hideMark"];
+
+function wordElement(parent, name, attributes = {}) {
+  const node = parent.ownerDocument.createElementNS(parent.namespaceURI, "w:" + name);
+  for (const [key, value] of Object.entries(attributes)) node.setAttributeNS(parent.namespaceURI, "w:" + key, value);
+  return node;
+}
+
+// The template mixes fonts and sizes between cells, so every written cell gets one run in one style.
+function setCellText(cell, text, color = VALUE_COLOR) {
+  const [first, ...extra] = childrenByName(cell, "p");
   if (!first) return;
-  const runs = childrenByName(first, "r");
-  let textNode = null;
-  for (const run of runs) {
-    const nodes = childrenByName(run, "t");
-    if (nodes.length && !textNode) textNode = nodes[0];
-    for (const node of nodes) node.textContent = "";
-  }
-  if (!textNode) {
-    const run = first.ownerDocument.createElementNS(first.namespaceURI, "r");
-    textNode = first.ownerDocument.createElementNS(first.namespaceURI, "t");
-    run.appendChild(textNode);
-    first.appendChild(run);
-  }
+  for (const paragraph of extra) cell.removeChild(paragraph);
+  for (const run of childrenByName(first, "r")) first.removeChild(run);
+  const style = wordElement(first, "rPr");
+  style.appendChild(wordElement(first, "rFonts", { ascii: "Arial", hAnsi: "Arial", eastAsia: "Arial", cs: "Arial" }));
+  if (color) style.appendChild(wordElement(first, "color", { val: color }));
+  style.appendChild(wordElement(first, "spacing", { val: "1" }));
+  style.appendChild(wordElement(first, "sz", { val: "20" }));
+  style.appendChild(wordElement(first, "szCs", { val: "20" }));
+  const run = wordElement(first, "r");
+  const textNode = wordElement(first, "t");
   textNode.textContent = text == null ? "" : String(text);
-  for (const extra of paragraphs.slice(1)) {
-    for (const node of allByName(extra, "t")) node.textContent = "";
+  run.appendChild(style);
+  run.appendChild(textNode);
+  first.appendChild(run);
+}
+
+// The template table has no borders: Word only shows its gridlines on screen, and a PDF shows none.
+function drawCellBorders(rows) {
+  const firstRow = rows.findIndex((row) => rowCells(row).some(cellText));
+  for (const row of rows.slice(Math.max(0, firstRow))) {
+    for (const cell of rowCells(row)) {
+      let props = childrenByName(cell, "tcPr")[0];
+      if (!props) {
+        props = wordElement(cell, "tcPr");
+        cell.insertBefore(props, cell.firstChild);
+      }
+      for (const old of childrenByName(props, "tcBorders")) props.removeChild(old);
+      const borders = wordElement(cell, "tcBorders");
+      for (const side of ["top", "left", "bottom", "right"]) {
+        borders.appendChild(wordElement(cell, side, { val: "single", sz: "4", space: "0", color: "000000" }));
+      }
+      const next = [...props.childNodes].find((node) => CELL_PROPS_AFTER_BORDERS.includes(localName(node)));
+      props.insertBefore(borders, next || null);
+    }
   }
 }
 
@@ -55,8 +82,8 @@ function valueCells(cells, texts) {
 function writeFromTo(cells, texts, fromDate, toDate) {
   cells.forEach((cell, index) => {
     const lowered = String(texts[index] || "").toLowerCase();
-    if (lowered.startsWith("from")) setCellText(cell, "From: " + fromDate);
-    if (lowered.startsWith("to")) setCellText(cell, "To: " + toDate);
+    if (lowered.startsWith("from")) setCellText(cell, "From: " + fromDate, "");
+    if (lowered.startsWith("to")) setCellText(cell, "To: " + toDate, "");
   });
 }
 
@@ -177,6 +204,7 @@ export async function fillOtDocx(templateBytes, otFile, person, reason, breakTim
   writeTimeRows(slots.estimated.map((row) => valueCells(rowCells(row), rowCells(row).map(cellText))), otFile.rows);
   writeTimeRows(slots.actual.map((row) => valueCells(rowCells(row), rowCells(row).map(cellText))), otFile.rows);
   writeBreak(breakRow.cells, breakRow.texts, breakTime || "01:00");
+  drawCellBorders(rows);
 
   for (const paragraph of allByName(doc, "p")) {
     const text = allByName(paragraph, "t").map((node) => node.textContent || "").join("");

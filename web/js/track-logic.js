@@ -142,9 +142,8 @@ function cloneItem(item) {
 
 function incompleteIssue(reason, expectedDate, waitMore) {
   if (!REASONS.includes(reason)) return "Chọn lý do.";
-  if (expectedDateIssue(expectedDate)) return expectedDateIssue(expectedDate);
   if (waitMore !== true && waitMore !== false) return "Chọn chờ nhận thêm Có hoặc Không.";
-  return "";
+  return waitMore ? expectedDateIssue(expectedDate) : "";
 }
 
 export function applyJobReceipt(item, receipt) {
@@ -162,7 +161,7 @@ export function applyJobReceipt(item, receipt) {
   if (issue) return { ok: false, message: issue, item };
   next.reason = receipt.reason;
   next.reason_note = receipt.reason === "Khác" ? String(receipt.reason_note || "") : "";
-  next.expected_date = receipt.expected_date;
+  if (receipt.wait_more) next.expected_date = receipt.expected_date;
   next.wait_more = receipt.wait_more;
   next.status = receipt.wait_more ? "open" : "closed";
   return { ok: true, item: next };
@@ -184,7 +183,7 @@ export function applyOtReceipt(item, receipt) {
   if (issue) return { ok: false, message: issue, item };
   next.reason = receipt.reason;
   next.reason_note = receipt.reason === "Khác" ? String(receipt.reason_note || "") : "";
-  next.expected_date = receipt.expected_date;
+  if (receipt.wait_more) next.expected_date = receipt.expected_date;
   next.wait_more = receipt.wait_more;
   next.status = receipt.wait_more ? "open" : "closed";
   return { ok: true, item: next };
