@@ -168,8 +168,9 @@ describe("other costs", () => {
   });
 
   it("shows the Job folder path and copies only newer CSA pdfs", () => {
-    expect(defaultSettings().OUTPUT_DIR).toBe("D:\\Documents\\Claim\\Job");
-    expect(jobPathFromOutput("")).toBe("D:\\Documents\\Claim\\Job");
+    expect(defaultSettings().OUTPUT_DIR).toBe("");
+    expect(defaultSettings().SOURCE_DIR).toBe("");
+    expect(jobPathFromOutput("")).toBe("");
     expect(jobPathFromOutput("D:\\Documents\\Claim\\ClaimData")).toBe("D:\\Documents\\Claim\\ClaimData");
     expect(backupFolderName("20261217", "20261225", [])).toBe("20261217_backup20261225");
     expect(backupFolderName("20261217", "20261225", ["20261217_backup20261225"])).toBe("20261217_backup20261225_2");
