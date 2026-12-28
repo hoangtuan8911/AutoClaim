@@ -446,14 +446,24 @@ def normalize_location(text):
     return value if value in ("HCM", "HN") else ""
 
 
+def _has_claim_summary(folder, tag):
+    """Claim_Summary_<tag>.xlsx (bản .pyw) hoặc Claim_Summary_<tag>_<ngày>.xlsx (bản web)."""
+    if (folder / ("Claim_Summary_%s.xlsx" % tag)).exists():
+        return True
+    return any(folder.glob("Claim_Summary_%s_*.xlsx" % tag))
+
+
 def last_claim_date(output_root, tag):
     """Latest YYYYMMDD result folder for this tag, including the old layout."""
     output_root = Path(output_root)
     dates = []
     tag_dir = output_root / tag
     if tag_dir.exists():
-        for found in tag_dir.rglob("Claim_Summary_%s.xlsx" % tag):
-            folder_name = found.parent.name
+        found_dirs = {found.parent for found in tag_dir.rglob("Claim_Summary_%s*.xlsx" % tag)}
+        for folder in found_dirs:
+            if not _has_claim_summary(folder, tag):
+                continue
+            folder_name = folder.name
             if folder_name.isdigit() and len(folder_name) == 8:
                 try:
                     dates.append(datetime.strptime(folder_name, "%Y%m%d"))
@@ -462,7 +472,7 @@ def last_claim_date(output_root, tag):
     if output_root.exists():
         for child in output_root.iterdir():
             if child.is_dir() and child.name.isdigit() and len(child.name) == 8:
-                if (child / ("Claim_Summary_%s.xlsx" % tag)).exists():
+                if _has_claim_summary(child, tag):
                     try:
                         dates.append(datetime.strptime(child.name, "%Y%m%d"))
                     except ValueError:
@@ -487,10 +497,31 @@ def newer_result_folders(output_root, tag, last_date):
     return sorted(names)
 
 
-def delete_result_folders(output_root, tag, folder_names):
+def backup_folder_name(folder_name, stamp, existing_names):
+    """20261228 -> 20261228_backup202612281015 (thêm _2, _3 nếu trùng), giống bản web."""
+    base = "%s_backup%s" % (folder_name, stamp)
+    used = set(existing_names or [])
+    if base not in used:
+        return base
+    index = 2
+    while "%s_%s" % (base, index) in used:
+        index += 1
+    return "%s_%s" % (base, index)
+
+
+def backup_result_folder(tag_dir, folder_name, now=None):
+    """Đổi tên thư mục kết quả cũ thành bản backup (không xóa). Trả về tên mới."""
+    tag_dir = Path(tag_dir)
+    stamp = (now or datetime.now()).strftime("%Y%m%d%H%M")
+    existing = [child.name for child in tag_dir.iterdir()] if tag_dir.exists() else []
+    backup = backup_folder_name(folder_name, stamp, existing)
+    (tag_dir / folder_name).rename(tag_dir / backup)
+    return backup
+
+
+def backup_result_folders(output_root, tag, folder_names, now=None):
     tag_dir = Path(output_root) / tag
-    for name in folder_names:
-        shutil.rmtree(tag_dir / name)
+    return [backup_result_folder(tag_dir, name, now) for name in folder_names]
 
 
 def modes_for_scope(scope, location):
@@ -1132,10 +1163,11 @@ def export_groups(template, output_root, groups, allowance, attachments=None):
         out_dir = output_root / tag / today
         if out_dir.exists():
             try:
-                shutil.rmtree(out_dir)
-            except PermissionError:
-                logs.append("Không thể xóa thư mục cũ (file đang mở): %s" % out_dir)
+                backup = backup_result_folder(out_dir.parent, today)
+            except OSError:
+                logs.append("Chưa đổi tên được thư mục cũ (file đang mở?): %s. Không ghi đè." % out_dir)
                 continue
+            logs.append("Đã đổi tên thư mục cũ [%s] %s thành %s." % (tag, today, backup))
         out_dir.mkdir(parents=True, exist_ok=True)
         excel_path = out_dir / ("Claim_Summary_%s.xlsx" % tag)
         pdf_path = out_dir / ("Report_%s.pdf" % tag)

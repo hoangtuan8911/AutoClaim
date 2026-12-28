@@ -3343,11 +3343,16 @@ class AutoClaimApp(tk.Tk):
             last_date = meta["last_date"]
             newer = core.newer_result_folders(output, tag, last_date)
             if newer and not self.confirm_delete(tag, last_date, newer):
-                self.log("Đã hủy xuất. Không xóa thư mục %s." % tag)
+                self.log("Đã hủy xuất. Không đổi tên thư mục %s." % tag)
                 return
             if newer:
-                core.delete_result_folders(output, tag, newer)
-                self.log("Đã xóa thư mục %s mới hơn %s: %s" % (tag, last_date.strftime("%d/%m/%Y"), ", ".join(newer)))
+                try:
+                    backups = core.backup_result_folders(output, tag, newer)
+                except OSError as exc:
+                    self.log("Chưa đổi tên được thư mục cũ [%s] (file đang mở?): %s. Đã hủy xuất." % (tag, exc))
+                    return
+                self.log("Đã đổi tên thư mục %s mới hơn %s thành backup: %s" % (
+                    tag, last_date.strftime("%d/%m/%Y"), ", ".join(backups)))
         write_groups = {tag: meta for tag, meta in groups.items() if meta["rows"]}
         self._pending_claim_history = self._claim_snapshot()
         self.save_settings()
@@ -3562,12 +3567,13 @@ class AutoClaimApp(tk.Tk):
 
     def confirm_delete(self, tag, last_date, names):
         popup = tk.Toplevel(self)
-        popup.title("Xóa thư mục kết quả")
+        popup.title("Đổi tên thư mục kết quả")
         popup.configure(bg="#FDEDEC")
         place_popup(popup, self)
         tk.Label(
             popup,
-            text="Reset ngày %s sẽ XÓA thư mục [%s] mới hơn ngày này:" % (last_date.strftime("%d/%m/%Y"), tag),
+            text="Ngày claim cuối %s cũ hơn các thư mục [%s] dưới đây. App sẽ đổi tên chúng "
+            "thành bản backup (không xóa) rồi xuất:" % (last_date.strftime("%d/%m/%Y"), tag),
             bg="#FDEDEC", fg=INK, wraplength=420, justify="left",
         ).pack(anchor="w", padx=12, pady=(12, 4))
         for name in names:
@@ -3580,8 +3586,8 @@ class AutoClaimApp(tk.Tk):
 
         buttons = tk.Frame(popup, bg="#FDEDEC")
         buttons.pack(anchor="e", padx=12, pady=12)
-        tk.Button(buttons, text="Xóa và xuất", command=lambda: choose(True), bg=DANGER_BTN, fg="#FFFFFF", relief="flat", padx=10).pack(side="left", padx=4)
-        tk.Button(buttons, text="Không xóa", command=lambda: choose(False), bg=MUTED, fg="#FFFFFF", relief="flat", padx=10).pack(side="left")
+        tk.Button(buttons, text="Backup và xuất", command=lambda: choose(True), bg=DANGER_BTN, fg="#FFFFFF", relief="flat", padx=10).pack(side="left", padx=4)
+        tk.Button(buttons, text="Hủy xuất", command=lambda: choose(False), bg=MUTED, fg="#FFFFFF", relief="flat", padx=10).pack(side="left")
         popup.grab_set()
         self.wait_window(popup)
         return answer["ok"]
@@ -3669,7 +3675,9 @@ class AutoClaimApp(tk.Tk):
             "   Bấm Lịch sử để mở lại bảng đó, sửa nếu cần, rồi xuất tiếp. App không quét PDF lại.\n"
             "9. Mở thư mục kết quả, In/Xem PDF, hoặc Xem Excel (in tay trong Excel).\n\n"
             "Ngày claim cuối là mốc: chỉ PDF tạo sau ngày đó mới được lấy.\n"
-            "Nếu để ngày sớm hơn thư mục đã có, app hỏi trước khi xóa.\n\n"
+            "Nếu để ngày sớm hơn thư mục đã có, app hỏi trước rồi đổi tên thư mục đó thành backup\n"
+            "(vd 20261228_backup202612281015), không xóa. Xuất lại trong ngày cũng backup thư mục cũ.\n"
+            "Lấy ngày đọc được thư mục do cả bản web và bản .pyw tạo.\n\n"
             "Cột ngày ghi đúng chuỗi dd/mm/yyyy đọc từ PDF, không cộng thêm ngày.\n"
             "Tiền ăn chỉ ghi khi công ty khác N/A.\n"
             "Logo WMF trên mẫu Excel được giữ lại sau khi lưu.\n"
