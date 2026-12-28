@@ -19,10 +19,11 @@ DEFAULT_WINDOW_START = "07:15"
 DEFAULT_WINDOW_END = "18:15"
 DEFAULT_OUTPUT_DIR = r"D:\Documents\Claim\OT"
 TEMPLATE_NAME = "OT Form.docx"
-DEFAULT_REQUEST_BY = "Lại Hoàng Tuấn"
-DEFAULT_POSITION = "Service PI/T&L Leader"
-DEFAULT_DEPARTMENT = "Service PI/T&L"
-DEFAULT_MANAGER = "Peter Lam"
+# Thông tin cá nhân để trống: người dùng tự nhập trong Cấu hình hoặc lấy từ mẫu OT Form.
+DEFAULT_REQUEST_BY = ""
+DEFAULT_POSITION = ""
+DEFAULT_DEPARTMENT = ""
+DEFAULT_MANAGER = ""
 DEFAULT_HOLIDAYS = (
     "01/01/2026",
     "16/02/2026",
@@ -531,6 +532,31 @@ def template_issue(path):
     if "General Information" not in text or "Break time" not in text:
         return "File mẫu không đúng OT Form.docx."
     return ""
+
+
+_TEMPLATE_LABELS = {
+    "request by": "OT_REQUEST_BY",
+    "position": "OT_POSITION",
+    "department": "OT_DEPARTMENT",
+    "request to (line manager)": "OT_MANAGER",
+}
+
+
+def template_fields(path):
+    """Đọc Request by / Position / Department / Line manager có sẵn trong mẫu OT Form, giống bản web."""
+    with zipfile.ZipFile(path) as archive:
+        root = _load_xml(archive.read("word/document.xml"))
+    found = {}
+    for row in root.iter(W + "tr"):
+        cells = [cell for cell in row if cell.tag == W + "tc"]
+        if len(cells) < 2:
+            continue
+        def text_of(cell):
+            return " ".join("".join(node.text or "" for node in cell.iter(W + "t")).split())
+        key = _TEMPLATE_LABELS.get(text_of(cells[0]).lower())
+        if key and key not in found:
+            found[key] = text_of(cells[-1])
+    return {key: found.get(key, "") for key in _TEMPLATE_LABELS.values()}
 
 
 def _document_text(path):

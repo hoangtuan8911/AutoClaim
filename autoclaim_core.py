@@ -129,7 +129,7 @@ def _parse_settings_text(content):
 
 
 def format_staff_name(vietnamese, english):
-    """Template display: 'Lại Hoàng Tuấn (Nick Lai)'."""
+    """Template display: 'Nguyễn Văn A (Nguyen Van A)'."""
     vi = str(vietnamese or "").strip()
     en = str(english or "").strip()
     if vi and en:
@@ -275,6 +275,33 @@ def apply_personal_fields(template_path, staff_name, emp_code, account, bank, br
         workbook.save(path)
     _restore_template_drawings(path, drawings)
     return path
+
+
+def template_personal_fields(template_path):
+    """Đọc tên / mã NV / STK / ngân hàng / chi nhánh có sẵn trong template, giống bản web."""
+    from openpyxl import load_workbook
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        workbook = load_workbook(template_path, read_only=True, data_only=True)
+    try:
+        sheet = workbook[CLAIM_SHEET]
+        cells = [sheet.cell(row=r, column=col).value for r, col in ((4, 1), (4, 4), (6, 1), (7, 1), (8, 1))]
+    finally:
+        workbook.close()
+
+    def value(text):
+        return re.sub(r"^[^:]*:", "", "" if text is None else str(text)).strip()
+
+    vi, en = split_staff_name(value(cells[0]))
+    return {
+        "STAFF_NAME_VI": vi,
+        "STAFF_NAME_EN": en,
+        "EMP_CODE": "" if cells[1] is None else str(cells[1]).strip(),
+        "ACCOUNT": value(cells[2]),
+        "BANK": value(cells[3]),
+        "BRANCH": value(cells[4]),
+    }
 
 
 def clear_personal_fields(template_path):

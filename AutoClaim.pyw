@@ -1165,6 +1165,14 @@ class AutoClaimApp(tk.Tk):
             return
         self._picked_ot_template = chosen
         self._refresh_ot_template_status()
+        try:
+            fields = ot.template_fields(chosen)
+        except Exception:
+            fields = {}
+        self._fill_from_template(fields, {
+            "OT_REQUEST_BY": self.ot_by_var, "OT_POSITION": self.ot_position_var,
+            "OT_DEPARTMENT": self.ot_department_var, "OT_MANAGER": self.ot_manager_var,
+        }, Path(chosen).name)
 
     def _row_location(self, parent, row):
         tk.Label(parent, text="Khu vực", bg=CARD, fg=INK, width=28, anchor="w").grid(row=row, column=0, sticky="w", pady=3)
@@ -2174,7 +2182,28 @@ class AutoClaimApp(tk.Tk):
             return
         self._picked_template = chosen
         self._refresh_template_status()
+        try:
+            fields = core.template_personal_fields(chosen)
+        except Exception:
+            fields = {}
+        self._fill_from_template(fields, {
+            "STAFF_NAME_VI": self.staff_vi_var, "STAFF_NAME_EN": self.staff_en_var,
+            "EMP_CODE": self.emp_code_var, "ACCOUNT": self.account_var,
+            "BANK": self.bank_var, "BRANCH": self.branch_var,
+        }, Path(chosen).name)
         self.refresh_highlights()
+
+    def _fill_from_template(self, fields, variables, name):
+        """Điền các ô Cấu hình từ file mẫu vừa chọn; ô file không có thì giữ nguyên để điền tay."""
+        filled = 0
+        for key, variable in variables.items():
+            if fields.get(key):
+                variable.set(fields[key])
+                filled += 1
+        note = "%s: đã điền %s/%s ô." % (name, filled, len(variables))
+        if filled < len(variables):
+            note += " Ô còn lại không có trong file, điền tay."
+        self.log(note + " Bấm Lưu để dùng.")
 
     def current_settings(self):
         return {
