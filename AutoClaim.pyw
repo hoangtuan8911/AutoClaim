@@ -44,8 +44,8 @@ SKIP_REASON_FG = "#C0392B"
 LOG_BG = "#34495E"
 LOG_FG = "#ECF0F1"
 SELECT = "#FFFFFF"
-APP_TITLE = "AutoClaim - Produced by Nick Lai - Version 2.0"
-APP_VERSION = "2.0"
+APP_TITLE = "AutoClaim - Produced by Nick Lai - Version 2.1"
+APP_VERSION = "2.1"
 PREVIEW_VISIBLE_ROWS = 15
 PREVIEW_ROW_PX = 26
 PREVIEW_CAPTION = " Xem trước (tích Qua đêm / sửa tiền trên từng dòng) "
@@ -184,8 +184,6 @@ class AutoClaimApp(tk.Tk):
 
         self._build()
         self._apply_icon()
-        self.bind_all("<Control-Alt-t>", self.show_source)
-        self.bind_all("<Control-Alt-T>", self.show_source)
         for var in (
             self.location_var, self.source_var, self.output_var, self.allowance_var,
             self.overnight_var, self.scope_var, self.city_date_var, self.province_date_var,
@@ -2077,6 +2075,7 @@ class AutoClaimApp(tk.Tk):
             {"key": "nhom", "text": "Nhóm", "px": 78},
             {"key": "date", "text": cols["date"], "px": 96},
             {"key": "desc", "text": cols["description"], "px": 150},
+            {"key": "invoice", "text": "Số hóa đơn", "px": 170},
         ]
         for amount in cols["amounts"]:
             specs.append({
@@ -2529,9 +2528,30 @@ class AutoClaimApp(tk.Tk):
         desc_entry = tk.Entry(desc_cell, bg=ENTRY_BG, relief="flat")
         desc_entry.pack(fill="both", expand=True, padx=1, pady=1)
 
+        invoice_cell = self._manual_cell(grid_row, 3, specs[3]["px"])
+        invoice_entry = tk.Entry(invoice_cell, bg=ENTRY_BG, relief="flat", width=1)
+        invoice_entry.pack(side="left", fill="both", expand=True, padx=1, pady=1)
+        no_invoice_var = tk.BooleanVar(value=False)
+        no_invoice_check = tk.Checkbutton(
+            invoice_cell, text="Không HĐ", variable=no_invoice_var,
+            bg=PANEL, activebackground=PANEL, selectcolor=SELECT,
+            font=("TkDefaultFont", 8), padx=0, pady=0,
+        )
+        no_invoice_check.pack(side="right", padx=(0, 1))
+
+        def _toggle_no_invoice(*_args, entry=invoice_entry, var=no_invoice_var):
+            # Tích Không HĐ: xóa và khóa ô số hóa đơn, giống bản web.
+            if var.get():
+                entry.delete(0, "end")
+                entry.configure(state="disabled", disabledbackground=ENTRY_BG)
+            else:
+                entry.configure(state="normal", bg=ENTRY_BG)
+
+        no_invoice_var.trace_add("write", _toggle_no_invoice)
+
         amounts = {}
         amount_cells = []
-        col_index = 3
+        col_index = 4
         for amount in self.entry_columns["amounts"]:
             cell = self._manual_cell(grid_row, col_index, specs[col_index]["px"])
             entry = tk.Entry(cell, bg=ENTRY_BG, relief="flat", justify="right")
@@ -2548,8 +2568,10 @@ class AutoClaimApp(tk.Tk):
             "option": option,
             "date": date_entry,
             "description": desc_entry,
+            "invoice": invoice_entry,
+            "no_invoice": no_invoice_var,
             "amounts": amounts,
-            "shells": [nhom_cell, date_cell, desc_cell] + amount_cells + [del_cell],
+            "shells": [nhom_cell, date_cell, desc_cell, invoice_cell] + amount_cells + [del_cell],
         }
         delete_btn = tk.Button(
             del_cell, text="Xóa", command=lambda item=widgets: self.remove_manual_row(item),
@@ -2608,6 +2630,8 @@ class AutoClaimApp(tk.Tk):
         for index, widgets in enumerate(self._manual_widgets, start=1):
             date_text = widgets["date"].get().strip()
             description = widgets["description"].get().strip()
+            invoice = widgets["invoice"].get().strip()
+            no_invoice = bool(widgets["no_invoice"].get())
             amounts = {}
             filled = False
             bad = False
@@ -2624,8 +2648,9 @@ class AutoClaimApp(tk.Tk):
                 else:
                     entry.configure(bg=ENTRY_BG)
                     amounts[column] = number
-            if not date_text and not description and not filled:
+            if not date_text and not description and not filled and not invoice and not no_invoice:
                 widgets["date"].configure(bg=ENTRY_BG)
+                widgets["invoice"].configure(bg=ENTRY_BG)
                 continue
             parsed = core.parse_claim_date(date_text) if date_text else None
             if parsed is None:
@@ -2633,14 +2658,21 @@ class AutoClaimApp(tk.Tk):
                 bad = True
             else:
                 widgets["date"].configure(bg=ENTRY_BG)
+            invoice_missing = not no_invoice and not invoice
+            widgets["invoice"].configure(bg=BAD_BG if invoice_missing else ENTRY_BG)
             if bad:
                 errors.append("Dòng tay %s: ngày hoặc số tiền không hợp lệ." % index)
+            if invoice_missing:
+                errors.append("Dòng tay %s: nhập số hóa đơn hoặc tích Không HĐ." % index)
+            if bad or invoice_missing:
                 continue
             rows.append({
                 "manual": True,
                 "tag": widgets["tag"].get(),
                 "date": parsed.strftime("%d/%m/%Y"),
                 "description": description,
+                "invoice": "" if no_invoice else invoice,
+                "no_invoice": no_invoice,
                 "amounts": amounts,
             })
         return rows, errors
@@ -2973,6 +3005,8 @@ class AutoClaimApp(tk.Tk):
                 "tag": item.get("tag") or "",
                 "date": item.get("date") or "",
                 "description": item.get("description") or "",
+                "invoice": item.get("invoice") or "",
+                "no_invoice": bool(item.get("no_invoice")),
                 "amounts": amounts,
             })
         attachments = []
@@ -3046,6 +3080,8 @@ class AutoClaimApp(tk.Tk):
                 "tag": row.get("tag") or "TINH",
                 "date": row.get("date") or "",
                 "description": row.get("description") or "",
+                "invoice": row.get("invoice") or "",
+                "no_invoice": bool(row.get("no_invoice")),
                 "amounts": amounts,
             })
         attachments = []
@@ -3526,7 +3562,8 @@ class AutoClaimApp(tk.Tk):
             "5. Tích Qua đêm hoặc sửa tiền từng dòng. Bấm − phía sau dòng để bỏ ngày không hợp lệ\n"
             "   (không xuất). Mỗi lần Chạy sẽ reset tiền về mặc định và hiện lại dòng PDF đã xóa.\n"
             "6. Bấm Chi phí khác để nhập khách sạn / chi phí (popup, mặc định nhóm TINH).\n"
-            "   Thêm dòng = thêm hàng. Xác nhận = đóng và đưa dòng xuống cuối xem trước\n"
+            "   Thêm dòng = thêm hàng. Mỗi dòng nhập Số hóa đơn hoặc tích Không HĐ.\n"
+            "   Xác nhận = đóng và đưa dòng xuống cuối xem trước\n"
             "   (tỉnh bên tỉnh, nội thành bên nội thành; số tiền cùng cột công tác phí).\n"
             "   Dòng đã tích Qua đêm hoặc đã sửa tiền được giữ nguyên.\n"
             "   Đóng = lưu nháp, chưa thêm vào xem trước.\n"
@@ -3542,7 +3579,6 @@ class AutoClaimApp(tk.Tk):
             "Cột ngày ghi đúng chuỗi dd/mm/yyyy đọc từ PDF, không cộng thêm ngày.\n"
             "Tiền ăn chỉ ghi khi công ty khác N/A.\n"
             "Logo WMF trên mẫu Excel được giữ lại sau khi lưu.\n"
-            "Ctrl+Alt+T mở mã nguồn ngay trong cửa sổ này.\n"
             "Tab OT Claim điền OT Form.docx cạnh app rồi lưu PDF.\n"
             "OT trong tuần chỉ tính ngoài khung giờ trong Cấu hình (mặc định 07:15–18:15).\n"
             "Phần trùng giờ làm việc bị cắt, app hiện popup. Cuối tuần và ngày lễ giữ nguyên giờ.\n"
@@ -3563,26 +3599,6 @@ class AutoClaimApp(tk.Tk):
             self.popup("Hướng dẫn", "Chưa thấy file Huong_dan_AutoClaim.pdf cạnh app.", confirm=False)
             return
         self._open_path(path)
-
-    def show_source(self, _event=None):
-        existing = getattr(self, "_source_popup", None)
-        if existing is not None:
-            try:
-                if existing.winfo_exists():
-                    existing.lift()
-                    return
-            except tk.TclError:
-                pass
-        chunks = []
-        for name in ("AutoClaim.pyw", "autoclaim_core.py", "ot_claim.py"):
-            path = APP_DIR / name
-            chunks.append("===== %s =====\n" % name)
-            try:
-                chunks.append(path.read_text(encoding="utf-8"))
-            except OSError as exc:
-                chunks.append("(không đọc được: %s)" % exc)
-            chunks.append("\n\n")
-        self._source_popup = self._text_popup("Mã nguồn", "".join(chunks))
 
     def _text_popup(self, title, text, extras=()):
         popup = tk.Toplevel(self)

@@ -950,6 +950,9 @@ def save_summary_workbook(template, dest, rows, is_tinh, allowance):
             sheet.cell(row=row, column=1).value = item["date"]
             if item.get("manual"):
                 sheet.cell(row=row, column=2).value = item.get("description") or ""
+                invoice = str(item.get("invoice") or "").strip()
+                if invoice:
+                    sheet.cell(row=row, column=3).value = invoice
                 for column, number in item.get("amounts", {}).items():
                     sheet.cell(row=row, column=int(column)).value = number
             else:
