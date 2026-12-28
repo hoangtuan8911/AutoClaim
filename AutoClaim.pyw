@@ -213,11 +213,22 @@ class AutoClaimApp(tk.Tk):
         header = tk.Frame(self, bg=HEADER_BG)
         header.pack(fill="x")
         self._header = header
-        # Dải "Đang xử lý" giống bản web; hiện khi app đang bận (xem _set_wait_cursor).
-        self._processing_bar = tk.Label(
-            self, text="⏳  Đang xử lý, vui lòng chờ...", bg="#F9E79F", fg=INK,
-            font=("TkDefaultFont", 11, "bold"), anchor="w", padx=16, pady=6,
+        # Khung "Processing" trắng giữa app, thanh xanh lá sọc chạy qua lại.
+        # Hiện khi app đang bận (xem _set_wait_cursor).
+        self._processing_box = tk.Frame(self, bg="#FFFFFF", highlightbackground="#5D6D7E", highlightthickness=2)
+        tk.Label(
+            self._processing_box, text="Processing...", bg="#FFFFFF", fg=INK,
+            font=("TkDefaultFont", 16, "bold"),
+        ).pack(pady=(22, 2))
+        tk.Label(
+            self._processing_box, text="Vui lòng chờ, app đang xử lý", bg="#FFFFFF", fg=MUTED,
+        ).pack()
+        self._processing_canvas = tk.Canvas(
+            self._processing_box, width=300, height=14, bg="#E8EEF8", highlightthickness=0,
         )
+        self._processing_canvas.pack(pady=(14, 22), padx=40)
+        self._processing_x = -90
+        self._processing_job = None
         tk.Label(
             header, text="AutoClaim", bg=HEADER_BG, fg="#FFFFFF",
             font=("TkDefaultFont", 18, "bold"),
@@ -1830,13 +1841,31 @@ class AutoClaimApp(tk.Tk):
             pass
 
     def _show_processing(self, busy):
-        bar = getattr(self, "_processing_bar", None)
-        if bar is None:
+        box = getattr(self, "_processing_box", None)
+        if box is None:
             return
         if busy:
-            bar.pack(fill="x", after=self._header)
-        else:
-            bar.pack_forget()
+            box.place(relx=0.5, rely=0.5, anchor="center")
+            box.lift()
+            self._processing_x = -90
+            self._animate_processing()
+            return
+        box.place_forget()
+        if self._processing_job is not None:
+            self.after_cancel(self._processing_job)
+            self._processing_job = None
+
+    def _animate_processing(self):
+        canvas = self._processing_canvas
+        canvas.delete("all")
+        x = self._processing_x
+        canvas.create_rectangle(x, 0, x + 90, 14, fill="#2ECC71", width=0)
+        for k in range(x - 16, x + 90, 16):
+            canvas.create_polygon(k, 14, k + 8, 0, k + 14, 0, k + 6, 14, fill="#58D68D", width=0)
+        canvas.create_rectangle(x - 20, 0, x, 14, fill="#E8EEF8", width=0)
+        canvas.create_rectangle(x + 90, 0, x + 110, 14, fill="#E8EEF8", width=0)
+        self._processing_x = x + 10 if x < 300 else -90
+        self._processing_job = self.after(60, self._animate_processing)
 
     def _mark_ot_writing(self, busy):
         self._set_wait_cursor(busy)

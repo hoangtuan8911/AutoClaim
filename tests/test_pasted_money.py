@@ -92,14 +92,16 @@ def test_amount_put_in_without_paste_is_still_checked_on_confirm():
     app.destroy()
 
 
-def test_processing_bar_shows_while_busy():
+def test_processing_box_shows_while_busy():
     app = AutoClaim.AutoClaimApp()
     app.withdraw()
-    assert app._processing_bar.winfo_manager() == ""
+    assert app._processing_box.winfo_manager() == ""
     app._set_wait_cursor(True)
-    assert app._processing_bar.winfo_manager() == "pack"
+    assert app._processing_box.winfo_manager() == "place"
+    assert app._processing_job is not None
     app._set_wait_cursor(False)
-    assert app._processing_bar.winfo_manager() == ""
+    assert app._processing_box.winfo_manager() == ""
+    assert app._processing_job is None
     app.destroy()
 
 
