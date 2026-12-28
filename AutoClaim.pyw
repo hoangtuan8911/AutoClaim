@@ -357,7 +357,7 @@ class AutoClaimApp(tk.Tk):
         top.pack(fill="x", padx=6, pady=6)
         tk.Label(top, text="Xem", bg=CARD, fg=INK).pack(side="left", padx=(10, 4), pady=8)
         self._track_views = {"Tổng chờ nhận": "waiting", "Quá hạn": "overdue", "Đã nhận": "received"}
-        self.track_view_var = tk.StringVar(value="Tổng chờ nhận")
+        self.track_view_var = tk.StringVar(self, value="Tổng chờ nhận")
         view = ttk.Combobox(
             top, textvariable=self.track_view_var, values=list(self._track_views),
             width=16, state="readonly",
@@ -583,7 +583,7 @@ class AutoClaimApp(tk.Tk):
             for index, line in enumerate(item.get("lines") or []):
                 if line.get("received"):
                     continue
-                var = tk.BooleanVar(value=True)
+                var = tk.BooleanVar(popup, value=True)
                 line_vars[index] = var
                 tk.Checkbutton(
                     body, variable=var, bg=CARD, activebackground=CARD, selectcolor=SELECT,
@@ -600,8 +600,8 @@ class AutoClaimApp(tk.Tk):
 
         short = tk.Frame(body, bg=CARD)
         short.grid(row=200, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        reason_var = tk.StringVar(value="")
-        wait_var = tk.StringVar(value="Có")
+        reason_var = tk.StringVar(popup, value="")
+        wait_var = tk.StringVar(popup, value="Có")
         tk.Label(short, text="Lý do chưa đủ", bg=CARD, fg=INK, width=18, anchor="w").grid(row=0, column=0, sticky="w")
         reason_box = ttk.Combobox(short, textvariable=reason_var, values=core.TRACK_REASONS, width=20, state="readonly")
         reason_box.grid(row=0, column=1, sticky="w", pady=2)
@@ -2943,7 +2943,7 @@ class AutoClaimApp(tk.Tk):
         invoice_cell = self._manual_cell(grid_row, 3, specs[3]["px"])
         invoice_entry = tk.Entry(invoice_cell, bg=ENTRY_BG, relief="flat", width=1)
         invoice_entry.pack(side="left", fill="both", expand=True, padx=1, pady=1)
-        no_invoice_var = tk.BooleanVar(value=False)
+        no_invoice_var = tk.BooleanVar(invoice_cell, value=False)
         no_invoice_check = tk.Checkbutton(
             invoice_cell, text="Không HĐ", variable=no_invoice_var,
             bg=PANEL, activebackground=PANEL, selectcolor=SELECT,
