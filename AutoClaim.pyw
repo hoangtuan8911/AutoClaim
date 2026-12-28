@@ -245,6 +245,8 @@ class AutoClaimApp(tk.Tk):
         ot_tab = tk.Frame(book, bg=BG)
         book.add(claim, text="Claim công tác")
         book.add(ot_tab, text="OT Claim")
+        track_tab = tk.Frame(book, bg=BG)
+        book.add(track_tab, text="Theo dõi")
         self._notebook = book
 
         run = tk.LabelFrame(
@@ -344,7 +346,338 @@ class AutoClaimApp(tk.Tk):
         self.log_box.pack(fill="x", padx=12, pady=(2, 10))
         self.log_box.configure(state="disabled")
         self._build_ot_tab(ot_tab)
+        self._build_track_tab(track_tab)
         self._refresh_ot_identity()
+
+    # ----- Tab Theo dõi (giống bản web, lưu tracking.json trên máy) -----
+
+    def _build_track_tab(self, parent):
+        self._tracking = core.load_tracking(self.paths["tracking"])
+        top = tk.Frame(parent, bg=CARD)
+        top.pack(fill="x", padx=6, pady=6)
+        tk.Label(top, text="Xem", bg=CARD, fg=INK).pack(side="left", padx=(10, 4), pady=8)
+        self._track_views = {"Tổng chờ nhận": "waiting", "Quá hạn": "overdue", "Đã nhận": "received"}
+        self.track_view_var = tk.StringVar(value="Tổng chờ nhận")
+        view = ttk.Combobox(
+            top, textvariable=self.track_view_var, values=list(self._track_views),
+            width=16, state="readonly",
+        )
+        view.pack(side="left")
+        view.bind("<<ComboboxSelected>>", lambda _e: self._refresh_tracking())
+        self.track_job_label = tk.Label(top, bg=CARD, font=("TkDefaultFont", 11, "bold"))
+        self.track_job_label.pack(side="left", padx=20)
+        self.track_ot_label = tk.Label(top, bg=CARD, font=("TkDefaultFont", 11, "bold"))
+        self.track_ot_label.pack(side="left", padx=10)
+
+        style = ttk.Style(self)
+        style.configure("Track.Treeview", rowheight=26)
+        style.configure("Track.Treeview.Heading", font=("TkDefaultFont", 9, "bold"), background="#C5D4F0")
+        columns = ("kind", "exported", "label", "due", "received", "waiting", "expected", "status")
+        heads = ("Loại", "Ngày xuất", "Khoản", "Phải thu", "Đã nhận", "Còn chờ", "Ngày dự kiến", "Trạng thái")
+        widths = (50, 90, 250, 100, 100, 100, 100, 210)
+        box = tk.Frame(parent, bg=BG)
+        box.pack(fill="both", expand=True, padx=6)
+        self.track_tree = ttk.Treeview(box, columns=columns, show="headings", style="Track.Treeview", height=10)
+        for key, head, width in zip(columns, heads, widths):
+            self.track_tree.heading(key, text=head)
+            anchor = "e" if key in ("due", "received", "waiting") else "w"
+            self.track_tree.column(key, width=width, anchor=anchor, stretch=(key == "label"))
+        self.track_tree.tag_configure("overdue", background=BAD_BG)
+        scroll = ttk.Scrollbar(box, orient="vertical", command=self.track_tree.yview)
+        self.track_tree.configure(yscrollcommand=scroll.set)
+        self.track_tree.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self.track_tree.bind("<Double-1>", lambda _e: self._track_detail())
+
+        bar = tk.Frame(parent, bg=BG)
+        bar.pack(anchor="w", padx=6, pady=8)
+        tk.Button(bar, text="Chi tiết", command=self._track_detail, bg=ACCENT_BTN, fg="#FFFFFF",
+                  relief="flat", padx=12, pady=3).pack(side="left", padx=(0, 8))
+        tk.Button(bar, text="Ghi nhận đợt nhận", command=self._track_receipt, bg=GOOD_BTN, fg="#FFFFFF",
+                  relief="flat", padx=12, pady=3).pack(side="left", padx=(0, 8))
+        tk.Button(bar, text="Xóa khoản", command=self._track_remove, bg=DANGER_BTN, fg="#FFFFFF",
+                  relief="flat", padx=12, pady=3).pack(side="left")
+        self.track_empty_var = tk.StringVar(value="")
+        tk.Label(parent, textvariable=self.track_empty_var, bg=BG, fg=MUTED).pack(anchor="w", padx=8)
+        tk.Label(
+            parent, text="Dòng đỏ = quá ngày dự kiến nhận mà chưa nhận đủ. Bấm đúp một dòng để xem chi tiết.",
+            bg=BG, fg=MUTED,
+        ).pack(anchor="w", padx=8, pady=(0, 6))
+        self._refresh_tracking()
+
+    def _track_texts(self, item):
+        if item.get("kind") == "ot":
+            return ("%g giờ" % core.ot_due_hours(item), "%g giờ" % core.ot_received_hours(item),
+                    "%g giờ" % core.ot_waiting_hours(item))
+        return (core.format_money(int(item.get("due_amount") or 0)) or "0",
+                core.format_money(core.job_received(item)) or "0",
+                core.format_money(core.job_waiting(item)) or "0")
+
+    def _refresh_tracking(self):
+        today = datetime.now()
+        totals = core.waiting_totals(self._tracking)
+        self.track_job_label.configure(
+            text="Job chờ nhận: %s" % (core.format_money(totals["job"]) or "0"),
+            fg=(SKIP_REASON_FG if totals["job"] > 0 else INK),
+        )
+        self.track_ot_label.configure(
+            text="OT chờ nhận: %g giờ" % totals["ot"],
+            fg=(SKIP_REASON_FG if totals["ot"] > 0 else INK),
+        )
+        tree = self.track_tree
+        tree.delete(*tree.get_children())
+        rows = core.view_items(self._tracking, self._track_views[self.track_view_var.get()], today)
+        for item in rows:
+            due, received, waiting = self._track_texts(item)
+            exported = item.get("exported_at", "")[:10]
+            try:
+                exported = datetime.strptime(exported, "%Y-%m-%d").strftime("%d/%m/%Y")
+            except ValueError:
+                pass
+            status = core.track_status_text(item, today)
+            note = core.close_note(item)
+            if item.get("reason") and item.get("status") == "open":
+                status = "%s · %s" % (status, item["reason"])
+            tree.insert("", "end", iid=item["id"], values=(
+                "OT" if item.get("kind") == "ot" else "Job", exported, item.get("label", ""),
+                due, received, waiting, item.get("expected_date", ""),
+                status + (" · " + note if note else ""),
+            ), tags=(("overdue",) if core.is_overdue(item, today) else ()))
+        self.track_empty_var.set("" if rows else "Chưa có khoản theo dõi ở mục này.")
+
+    def _save_tracking(self, items):
+        try:
+            core.save_tracking(self.paths["tracking"], items)
+        except OSError as exc:
+            self.log("Chưa lưu được theo dõi (%s)." % exc)
+            return False
+        self._tracking = items
+        self._refresh_tracking()
+        return True
+
+    def _add_tracking(self, item):
+        if self._save_tracking([item] + list(self._tracking)):
+            self.log("Đã thêm khoản theo dõi: %s." % item.get("label", ""))
+
+    def _selected_track_item(self):
+        picked = self.track_tree.selection()
+        if not picked:
+            self.popup("Theo dõi", "Chọn một dòng trong bảng trước.", confirm=False)
+            return None
+        for item in self._tracking:
+            if item["id"] == picked[0]:
+                return item
+        return None
+
+    def ask_expected_date(self):
+        """Hỏi ngày dự kiến nhận trước khi xuất. Trả về dd/mm/yyyy, hoặc None nếu hủy."""
+        popup = tk.Toplevel(self)
+        popup.title("Ngày dự kiến nhận")
+        popup.configure(bg=CARD)
+        place_popup(popup, self)
+        tk.Label(popup, text="Ngày dự kiến nhận tiền (dd/mm/yyyy)", bg=CARD, fg=INK).pack(anchor="w", padx=12, pady=(12, 4))
+        row = tk.Frame(popup, bg=CARD)
+        row.pack(anchor="w", padx=12)
+        entry = tk.Entry(row, width=12, bg=ENTRY_BG, relief="flat", justify="center")
+        entry.pack(side="left")
+        btn = tk.Button(row, text="▾", bg=ACCENT_BTN, fg="#FFFFFF", relief="flat", padx=4, pady=0)
+        btn.configure(command=lambda: self._open_calendar(anchor=btn, entry=entry))
+        btn.pack(side="left", padx=(2, 0))
+        error = tk.Label(popup, text="", bg=CARD, fg=SKIP_REASON_FG)
+        error.pack(anchor="w", padx=12)
+        answer = {"value": None}
+
+        def ok():
+            text = entry.get().strip()
+            issue = core.expected_date_issue(text)
+            if issue:
+                error.configure(text=issue)
+                entry.configure(bg=BAD_BG)
+                return
+            answer["value"] = text
+            popup.destroy()
+
+        buttons = tk.Frame(popup, bg=CARD)
+        buttons.pack(anchor="e", padx=12, pady=12)
+        tk.Button(buttons, text="Tiếp tục xuất", command=ok, bg=GOOD_BTN, fg="#FFFFFF",
+                  relief="flat", padx=10).pack(side="left", padx=4)
+        tk.Button(buttons, text="Hủy", command=popup.destroy, bg=MUTED, fg="#FFFFFF",
+                  relief="flat", padx=10).pack(side="left")
+        entry.bind("<Return>", lambda _e: ok())
+        entry.focus_set()
+        popup.grab_set()
+        self.wait_window(popup)
+        return answer["value"]
+
+    def _track_detail(self):
+        item = self._selected_track_item()
+        if item is None:
+            return
+        due, received, waiting = self._track_texts(item)
+        lines = [
+            item.get("label", ""),
+            "Phải thu %s. Đã nhận %s. Còn chờ %s." % (due, received, waiting),
+            "Ngày dự kiến: %s" % item.get("expected_date", ""),
+            core.close_note(item),
+        ]
+        if item.get("reason"):
+            note = item.get("reason_note") or ""
+            lines.append("Lý do: %s%s" % (item["reason"], (" · " + note) if note else ""))
+        lines.append("")
+        if item.get("kind") == "ot":
+            for line in item.get("lines") or []:
+                lines.append("%s · %s · %g giờ · %s" % (
+                    line.get("request_date"), line.get("description") or "", line.get("hours") or 0,
+                    "Đã nhận" if line.get("received") else "Chưa nhận",
+                ))
+        else:
+            receipts = item.get("receipts") or []
+            for receipt in receipts:
+                lines.append("Đợt %s: %s" % (receipt.get("at"), core.format_money(int(receipt.get("amount") or 0))))
+            if not receipts:
+                lines.append("Chưa có đợt nhận.")
+        self._text_popup("Chi tiết khoản", "\n".join(lines))
+
+    def _track_remove(self):
+        item = self._selected_track_item()
+        if item is None:
+            return
+        _due, received, waiting = self._track_texts(item)
+        body = "Xóa khoản chờ nhận này?\n%s\nCòn chờ: %s" % (item.get("label", ""), waiting)
+        if item.get("receipts"):
+            body += "\nKhoản này đã nhận %s, phần ghi nhận đó cũng bị xóa." % received
+        body += "\nKhông khôi phục được."
+        if not self.ask_yes_no("Xóa khoản", body, yes="Xóa", no="Giữ lại"):
+            return
+        self._save_tracking([one for one in self._tracking if one["id"] != item["id"]])
+
+    def _track_receipt(self):
+        item = self._selected_track_item()
+        if item is None:
+            return
+        if item.get("status") != "open":
+            self.popup("Theo dõi", "Khoản này đã xong, không cần ghi nhận thêm.", confirm=False)
+            return
+        is_ot = item.get("kind") == "ot"
+        popup = tk.Toplevel(self)
+        popup.title("Ghi đợt nhận")
+        popup.configure(bg=CARD)
+        place_popup(popup, self)
+        body = tk.Frame(popup, bg=CARD)
+        body.pack(padx=14, pady=12, fill="both")
+        _due, received, waiting = self._track_texts(item)
+        tk.Label(body, text=item.get("label", ""), bg=CARD, fg=INK,
+                 font=("TkDefaultFont", 11, "bold")).grid(row=0, column=0, columnspan=3, sticky="w")
+        tk.Label(body, text="Đã nhận %s. Còn chờ %s." % (received, waiting), bg=CARD, fg=INK).grid(
+            row=1, column=0, columnspan=3, sticky="w", pady=(2, 8))
+        tk.Label(body, text="Ngày nhận", bg=CARD, fg=INK, width=18, anchor="w").grid(row=2, column=0, sticky="w")
+        at_entry = tk.Entry(body, width=12, bg=ENTRY_BG, relief="flat", justify="center")
+        at_entry.insert(0, datetime.now().strftime("%d/%m/%Y"))
+        at_entry.grid(row=2, column=1, sticky="w", pady=2)
+        at_btn = tk.Button(body, text="▾", bg=ACCENT_BTN, fg="#FFFFFF", relief="flat", padx=4, pady=0)
+        at_btn.configure(command=lambda: self._open_calendar(anchor=at_btn, entry=at_entry))
+        at_btn.grid(row=2, column=2, sticky="w")
+        amount_entry = None
+        line_vars = {}
+        if is_ot:
+            for index, line in enumerate(item.get("lines") or []):
+                if line.get("received"):
+                    continue
+                var = tk.BooleanVar(value=True)
+                line_vars[index] = var
+                tk.Checkbutton(
+                    body, variable=var, bg=CARD, activebackground=CARD, selectcolor=SELECT,
+                    text="%s · %s · %g giờ" % (line.get("request_date"), line.get("description") or "", line.get("hours") or 0),
+                    command=lambda: refresh(),
+                ).grid(row=3 + index, column=0, columnspan=3, sticky="w")
+        else:
+            tk.Label(body, text="Số tiền nhận", bg=CARD, fg=INK, width=18, anchor="w").grid(row=3, column=0, sticky="w")
+            amount_entry = tk.Entry(body, width=14, bg=ENTRY_BG, relief="flat", justify="right")
+            amount_entry.insert(0, core.format_money(core.job_waiting(item)))
+            amount_entry.grid(row=3, column=1, columnspan=2, sticky="w", pady=2)
+            self._bind_money(amount_entry)
+            amount_entry.bind("<KeyRelease>", lambda _e: refresh(), add="+")
+
+        short = tk.Frame(body, bg=CARD)
+        short.grid(row=200, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        reason_var = tk.StringVar(value="")
+        wait_var = tk.StringVar(value="Có")
+        tk.Label(short, text="Lý do chưa đủ", bg=CARD, fg=INK, width=18, anchor="w").grid(row=0, column=0, sticky="w")
+        reason_box = ttk.Combobox(short, textvariable=reason_var, values=core.TRACK_REASONS, width=20, state="readonly")
+        reason_box.grid(row=0, column=1, sticky="w", pady=2)
+        note_label = tk.Label(short, text="Ghi chú", bg=CARD, fg=INK, width=18, anchor="w")
+        note_entry = tk.Entry(short, width=24, bg=ENTRY_BG, relief="flat")
+        tk.Label(short, text="Chờ nhận thêm", bg=CARD, fg=INK, width=18, anchor="w").grid(row=2, column=0, sticky="w")
+        wait_box = ttk.Combobox(short, textvariable=wait_var, values=("Có", "Không"), width=8, state="readonly")
+        wait_box.grid(row=2, column=1, sticky="w", pady=2)
+        date_label = tk.Label(short, text="Ngày dự kiến nhận", bg=CARD, fg=INK, width=18, anchor="w")
+        date_entry = tk.Entry(short, width=12, bg=ENTRY_BG, relief="flat", justify="center")
+        date_entry.insert(0, item.get("expected_date", ""))
+        error = tk.Label(body, text="", bg=CARD, fg=SKIP_REASON_FG, wraplength=360, justify="left")
+        error.grid(row=201, column=0, columnspan=3, sticky="w", pady=(6, 0))
+
+        def is_short():
+            if is_ot:
+                return any(not var.get() for var in line_vars.values())
+            number = core.parse_allowance(amount_entry.get())
+            return number is not None and number < core.job_waiting(item)
+
+        def refresh():
+            if is_short():
+                short.grid()
+            else:
+                short.grid_remove()
+            if reason_var.get() == "Khác":
+                note_label.grid(row=1, column=0, sticky="w")
+                note_entry.grid(row=1, column=1, sticky="w", pady=2)
+            else:
+                note_label.grid_remove()
+                note_entry.grid_remove()
+            if wait_var.get() == "Có":
+                date_label.grid(row=3, column=0, sticky="w")
+                date_entry.grid(row=3, column=1, sticky="w", pady=2)
+            else:
+                date_label.grid_remove()
+                date_entry.grid_remove()
+
+        reason_box.bind("<<ComboboxSelected>>", lambda _e: refresh())
+        wait_box.bind("<<ComboboxSelected>>", lambda _e: refresh())
+
+        def save():
+            at = at_entry.get().strip()
+            if not core.parse_track_date(at):
+                error.configure(text="Nhập ngày nhận dd/mm/yyyy.")
+                return
+            receipt = {
+                "at": at,
+                "reason": reason_var.get(),
+                "reason_note": note_entry.get().strip(),
+                "expected_date": date_entry.get().strip(),
+                "wait_more": wait_var.get() == "Có",
+            }
+            if is_ot:
+                receipt["line_indexes"] = [index for index, var in line_vars.items() if var.get()]
+                result = core.apply_ot_receipt(item, receipt)
+            else:
+                receipt["amount"] = core.parse_allowance(amount_entry.get()) or 0
+                result = core.apply_job_receipt(item, receipt)
+            if not result["ok"]:
+                error.configure(text=result["message"])
+                return
+            if result["item"]["status"] == "closed" and not self.ask_yes_no(
+                "Đóng khoản", "Đóng khoản này? Phần chưa nhận sẽ không quay lại chờ nhận.", yes="Đóng khoản", no="Quay lại",
+            ):
+                return
+            popup.destroy()
+            self._save_tracking([result["item"] if one["id"] == item["id"] else one for one in self._tracking])
+
+        tk.Button(body, text="Lưu đợt", command=save, bg=GOOD_BTN, fg="#FFFFFF",
+                  relief="flat", padx=14).grid(row=202, column=0, sticky="w", pady=(10, 0))
+        tk.Button(body, text="Đóng", command=popup.destroy, bg=MUTED, fg="#FFFFFF",
+                  relief="flat", padx=12).grid(row=202, column=1, sticky="w", pady=(10, 0))
+        refresh()
+        self._track_receipt_popup = popup
+        self._track_receipt_save = save
 
     def _build_ot_tab(self, parent):
         info = tk.LabelFrame(
@@ -963,6 +1296,10 @@ class AutoClaimApp(tk.Tk):
             self.popup_wait("Mẫu OT", issue)
             self._set_ot_status(issue, True)
             return
+        expected = self.ask_expected_date()
+        if expected is None:
+            self._set_ot_status("Đã hủy. Chưa nhập ngày dự kiến nhận.", False)
+            return
 
         def overwrite(path):
             return self.ask_yes_no(
@@ -997,6 +1334,7 @@ class AutoClaimApp(tk.Tk):
         names = "\n".join(str(path) for path in result["saved"])
         notice = "Đã lưu %d file PDF:\n%s" % (len(result["saved"]), names)
         self._remember_ot_history([only_form] if only_form is not None else list(self._ot_forms))
+        self._track_ot_export(batch, result["saved"], expected, only_form)
         self._set_ot_status(notice, False)
         self.popup_wait("Đã lưu PDF", notice)
         if not print_after:
@@ -1028,6 +1366,19 @@ class AutoClaimApp(tk.Tk):
             "holiday": bool(form["holiday"].get()),
             "mode": form.get("mode") if form.get("mode") in ("keep", "split") else "",
         }
+
+    def _track_ot_export(self, batch, saved, expected, only_form):
+        names = {Path(path).name for path in saved}
+        lines = [{
+            "request_date": item.request_date,
+            "description": item.reason or "",
+            "hours": core.ot_file_hours(item.rows, item.break_time or ot.DEFAULT_BREAK),
+        } for item in batch.files if item.pdf_name in names]
+        if not lines:
+            return
+        forms = [only_form] if only_form is not None else list(self._ot_forms)
+        label = ot.history_label([self._form_snapshot(form) for form in forms if form is not None])
+        self._add_tracking(core.make_ot_item(lines, expected, datetime.now().isoformat(timespec="seconds"), label))
 
     def _remember_ot_history(self, forms):
         snapshots = [self._form_snapshot(form) for form in forms if form is not None]
@@ -1660,78 +2011,87 @@ class AutoClaimApp(tk.Tk):
 
         canvas.bind("<MouseWheel>", _settings_wheel)
         popup.bind("<MouseWheel>", _settings_wheel)
-        self.location_entry = self._row_location(body, 0)
-        self.source_entry = self._row_path(body, 1, "Thư mục PDF (CSA)", self.source_var)
-        self.output_entry = self._row_path(body, 2, "Thư mục kết quả (Claim_form)", self.output_var)
-        self.pdf_date_combo = self._row_pdf_date_format(body, 3)
-        self.allowance_entry = self._bind_money(self._row_entry(
-            body, 4, "Tiền ăn công tác", self.allowance_var, "Mặc định 120.000",
-        ))
-        self.overnight_entry = self._bind_money(self._row_entry(
-            body, 5, "Tiền qua đêm", self.overnight_var, "Mặc định 160.000",
-        ))
+        # Phía trên: chọn file mẫu và đường dẫn. Phía dưới: các ô điền thông tin.
         tk.Label(
-            body, text="Template phiếu chi phí", bg=CARD, fg=INK,
+            body, text="File mẫu và thư mục", bg=CARD, fg=INK,
             font=("TkDefaultFont", 10, "bold"),
-        ).grid(row=6, column=0, columnspan=3, sticky="w", pady=(10, 2))
+        ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 2))
+        tk.Label(body, text="Template phiếu chi phí", bg=CARD, fg=INK, width=28, anchor="w").grid(
+            row=1, column=0, sticky="w", pady=3,
+        )
         tk.Label(
             body, textvariable=self.template_status_var, bg=CARD, fg=MUTED,
-            wraplength=620, justify="left",
-        ).grid(row=7, column=0, columnspan=2, sticky="w", pady=2)
+            wraplength=520, justify="left",
+        ).grid(row=1, column=1, sticky="w", pady=2)
         tk.Button(
             body, text="Chọn file...", command=self.browse_template,
             bg=ACCENT_BTN, fg="#FFFFFF", relief="flat", padx=8,
-        ).grid(row=7, column=2, padx=8, sticky="e")
-        self.staff_vi_entry = self._row_entry(
-            body, 8, "Tên tiếng Việt", self.staff_vi_var, "có dấu",
-        )
-        self.staff_en_entry = self._row_entry(
-            body, 9, "Tên tiếng Anh", self.staff_en_var, "không dấu",
-        )
-        self.emp_entry = self._row_entry(body, 10, "Mã nhân viên", self.emp_code_var)
-        self.account_entry = self._row_entry(body, 11, "Số tài khoản", self.account_var)
-        self.bank_entry = self._row_entry(body, 12, "Ngân hàng", self.bank_var)
-        self.branch_entry = self._row_entry(body, 13, "Chi nhánh", self.branch_var)
-        tk.Label(
-            body,
-            text="Template ghi: Tên Việt (Tên Anh). Nếu đã chọn file template thì không cần điền các ô trên.",
-            bg=CARD, fg=MUTED,
-        ).grid(row=14, column=0, columnspan=3, sticky="w", pady=(2, 4))
-        tk.Label(
-            body, text="OT Claim", bg=CARD, fg=INK, font=("TkDefaultFont", 10, "bold"),
-        ).grid(row=15, column=0, columnspan=3, sticky="w", pady=(10, 2))
-        self.ot_by_entry = self._row_entry(body, 16, "OT - Người làm", self.ot_by_var)
-        self.ot_position_entry = self._row_entry(body, 17, "OT - Chức danh", self.ot_position_var)
-        self.ot_department_entry = self._row_entry(body, 18, "OT - Phòng", self.ot_department_var)
-        self.ot_manager_entry = self._row_entry(body, 19, "OT - Quản lý", self.ot_manager_var)
-        self.ot_output_entry = self._row_path(body, 20, "Thư mục PDF OT", self.ot_output_var)
-        self.ot_template_entry = self._row_entry(body, 21, "Mẫu OT Form", self.ot_template_var)
+        ).grid(row=1, column=2, padx=8)
+        self.ot_template_entry = self._row_entry(body, 2, "Mẫu OT Form", self.ot_template_var)
         self.ot_template_entry.configure(width=62, state="readonly")
         tk.Button(
             body, text="Chọn file...", command=self.browse_ot_template,
             bg=ACCENT_BTN, fg="#FFFFFF", relief="flat", padx=8,
-        ).grid(row=21, column=2, padx=8)
+        ).grid(row=2, column=2, padx=8)
         tk.Label(
             body, textvariable=self.ot_template_status_var, bg=CARD, fg=MUTED,
             wraplength=620, justify="left",
-        ).grid(row=26, column=0, columnspan=3, sticky="w", pady=(2, 4))
+        ).grid(row=3, column=1, columnspan=2, sticky="w", pady=(0, 4))
+        self.source_entry = self._row_path(body, 4, "Thư mục PDF (CSA)", self.source_var)
+        self.output_entry = self._row_path(body, 5, "Thư mục kết quả (Claim_form)", self.output_var)
+        self.ot_output_entry = self._row_path(body, 6, "Thư mục PDF OT", self.ot_output_var)
+
+        tk.Label(
+            body, text="Thông tin", bg=CARD, fg=INK,
+            font=("TkDefaultFont", 10, "bold"),
+        ).grid(row=7, column=0, columnspan=3, sticky="w", pady=(12, 2))
+        self.location_entry = self._row_location(body, 8)
+        self.pdf_date_combo = self._row_pdf_date_format(body, 9)
+        self.allowance_entry = self._bind_money(self._row_entry(
+            body, 10, "Tiền ăn công tác", self.allowance_var, "Mặc định 120.000",
+        ))
+        self.overnight_entry = self._bind_money(self._row_entry(
+            body, 11, "Tiền qua đêm", self.overnight_var, "Mặc định 160.000",
+        ))
+        self.staff_vi_entry = self._row_entry(
+            body, 12, "Tên tiếng Việt", self.staff_vi_var, "có dấu",
+        )
+        self.staff_en_entry = self._row_entry(
+            body, 13, "Tên tiếng Anh", self.staff_en_var, "không dấu",
+        )
+        self.emp_entry = self._row_entry(body, 14, "Mã nhân viên", self.emp_code_var)
+        self.account_entry = self._row_entry(body, 15, "Số tài khoản", self.account_var)
+        self.bank_entry = self._row_entry(body, 16, "Ngân hàng", self.bank_var)
+        self.branch_entry = self._row_entry(body, 17, "Chi nhánh", self.branch_var)
+        tk.Label(
+            body,
+            text="Template ghi: Tên Việt (Tên Anh). Chọn file template ở trên thì các ô này tự điền.",
+            bg=CARD, fg=MUTED,
+        ).grid(row=18, column=0, columnspan=3, sticky="w", pady=(2, 4))
+        tk.Label(
+            body, text="OT Claim", bg=CARD, fg=INK, font=("TkDefaultFont", 10, "bold"),
+        ).grid(row=19, column=0, columnspan=3, sticky="w", pady=(10, 2))
+        self.ot_by_entry = self._row_entry(body, 20, "OT - Người làm", self.ot_by_var)
+        self.ot_position_entry = self._row_entry(body, 21, "OT - Chức danh", self.ot_position_var)
+        self.ot_department_entry = self._row_entry(body, 22, "OT - Phòng", self.ot_department_var)
+        self.ot_manager_entry = self._row_entry(body, 23, "OT - Quản lý", self.ot_manager_var)
         self.ot_window_start_entry = self._row_entry(
-            body, 22, "OT ngoài khung, từ", self.ot_window_start_var, "HH:MM, mặc định 07:15",
+            body, 24, "OT ngoài khung, từ", self.ot_window_start_var, "HH:MM, mặc định 07:15",
         )
         self.ot_window_end_entry = self._row_entry(
-            body, 23, "đến", self.ot_window_end_var, "HH:MM, mặc định 18:15",
+            body, 25, "đến", self.ot_window_end_var, "HH:MM, mặc định 18:15",
         )
         tk.Label(body, text="Ngày lễ OT", bg=CARD, fg=INK, width=28, anchor="w").grid(
-            row=24, column=0, sticky="nw", pady=3,
+            row=26, column=0, sticky="nw", pady=3,
         )
         self._ot_holiday_box = tk.Text(body, height=6, width=48, bg=ENTRY_BG, relief="flat", wrap="word")
-        self._ot_holiday_box.grid(row=24, column=1, sticky="we", pady=3)
+        self._ot_holiday_box.grid(row=26, column=1, sticky="we", pady=3)
         self._ot_holiday_box.insert("1.0", self.ot_holidays_var.get().replace(";", "\n"))
         tk.Label(
             body, text="Mỗi ngày một dòng dd/mm/yyyy", bg=CARD, fg=MUTED,
-        ).grid(row=24, column=2, sticky="nw", padx=8)
+        ).grid(row=26, column=2, sticky="nw", padx=8)
         self.ot_makeup_entry = self._row_entry(
-            body, 25, "Ngày làm bù", self.ot_makeup_var, "Thứ Bảy/CN vẫn cắt khung giờ",
+            body, 27, "Ngày làm bù", self.ot_makeup_var, "Thứ Bảy/CN vẫn cắt khung giờ",
         )
         buttons = tk.Frame(popup, bg=CARD)
         buttons.pack(fill="x", padx=10, pady=(0, 10))
@@ -3360,6 +3720,10 @@ class AutoClaimApp(tk.Tk):
         if not any(meta["rows"] for meta in groups.values()):
             self.log("Không có dòng để xuất.")
             return
+        expected = self.ask_expected_date()
+        if expected is None:
+            self.log("Đã hủy xuất. Chưa nhập ngày dự kiến nhận.")
+            return
         output = Path(self.output_var.get().strip())
         try:
             output.mkdir(parents=True, exist_ok=True)
@@ -3387,6 +3751,7 @@ class AutoClaimApp(tk.Tk):
         self.save_settings()
         allowance = core.parse_allowance(self.allowance_var.get())
         attachments = [dict(item) for item in self._committed_attach]
+        self._pending_track = {"expected": expected, "groups": write_groups, "allowance": allowance}
         self._busy = True
         self.run_btn.configure(state="disabled")
         self.confirm_btn.configure(state="disabled")
@@ -3417,6 +3782,15 @@ class AutoClaimApp(tk.Tk):
         self._apply_action_lock()
         if error is None and results and pending:
             self._remember_claim_history(pending)
+        track = getattr(self, "_pending_track", None)
+        self._pending_track = None
+        if error is None and results and track:
+            rows = [row for result in results for row in track["groups"][result["tag"]]["rows"]]
+            label = core.claim_history_label(pending["rows"], pending["manual"]) if pending else "Job"
+            self._add_tracking(core.make_job_item(
+                label, core.job_due_amount(rows, track["allowance"]), track["expected"],
+                datetime.now().isoformat(timespec="seconds"),
+            ))
         if self._preview is not None and self._setup_is_done():
             self.confirm_btn.configure(state="normal")
         for line in logs:
@@ -3702,7 +4076,10 @@ class AutoClaimApp(tk.Tk):
             "8. Bấm Xác nhận xuất để ghi Excel và PDF.\n"
             "   Mỗi lần xuất thành công được ghi vào lịch sử claim, giữ 10 lần gần nhất.\n"
             "   Bấm Lịch sử để mở lại bảng đó, sửa nếu cần, rồi xuất tiếp. App không quét PDF lại.\n"
-            "9. Mở thư mục kết quả, In/Xem PDF, hoặc Xem Excel (in tay trong Excel).\n\n"
+            "9. Mở thư mục kết quả, In/Xem PDF, hoặc Xem Excel (in tay trong Excel).\n"
+            "10. Mỗi lần xuất Claim hoặc OT, app hỏi Ngày dự kiến nhận và thêm 1 khoản vào tab Theo dõi.\n"
+            "    Tab Theo dõi: xem Tổng chờ nhận / Quá hạn / Đã nhận, bấm Ghi nhận đợt nhận khi nhận tiền.\n"
+            "    Nhận thiếu thì chọn lý do và chờ thêm (nhập ngày mới) hoặc đóng khoản. Dữ liệu lưu tracking.json cạnh app.\n\n"
             "Ngày claim cuối là mốc: chỉ PDF tạo sau ngày đó mới được lấy.\n"
             "Nếu để ngày sớm hơn thư mục đã có, app hỏi trước rồi đổi tên thư mục đó thành backup\n"
             "(vd 20261228_backup202612281015), không xóa. Xuất lại trong ngày cũng backup thư mục cũ.\n"

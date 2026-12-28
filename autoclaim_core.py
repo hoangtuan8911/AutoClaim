@@ -83,6 +83,7 @@ def app_paths(app_dir):
         "settings": app_dir / "settings.dat",
         "ot_history": app_dir / "ot_history.json",
         "claim_history": app_dir / "claim_history.json",
+        "tracking": app_dir / "tracking.json",
         "guide": app_dir / "Huong_dan_AutoClaim.pdf",
         "icon": app_dir / "tkb.ico",
     }
@@ -1260,3 +1261,206 @@ def ensure_single_instance():
         return True
     except Exception:
         return True
+
+# ---------------------------------------------------------------------------
+# Theo dõi khoản chờ nhận (port từ web/js/track-logic.js). Lưu tracking.json cạnh app.
+# ---------------------------------------------------------------------------
+
+TRACK_REASONS = ("Công ty chưa duyệt", "Thiếu chứng từ", "Chuyển thiếu", "Khác")
+
+
+def parse_track_date(text):
+    raw = "" if text is None else str(text).strip()
+    if not re.fullmatch(r"\d{2}/\d{2}/\d{4}", raw):
+        return None
+    try:
+        return datetime.strptime(raw, "%d/%m/%Y")
+    except ValueError:
+        return None
+
+
+def expected_date_issue(text):
+    return "" if parse_track_date(text) else "Nhập ngày dự kiến nhận dd/mm/yyyy."
+
+
+def _round_hours(value):
+    return round(value * 100) / 100
+
+
+def _break_hours(text):
+    match = re.fullmatch(r"(\d{1,2}):(\d{2})", str(text or "").strip())
+    return int(match.group(1)) + int(match.group(2)) / 60 if match else 0
+
+
+def job_due_amount(rows, allowance):
+    total = 0
+    for row in rows or []:
+        if row.get("manual"):
+            total += sum(int(value or 0) for value in (row.get("amounts") or {}).values())
+        elif row.get("company") != "N/A":
+            value = row.get("allowance")
+            total += int(allowance or 0) if value is None else int(value or 0)
+    return total
+
+
+def ot_file_hours(spans, break_time):
+    """spans: các đoạn có .start/.end (datetime). Trừ giờ nghỉ, không âm."""
+    raw = sum((span.end - span.start).total_seconds() / 3600 for span in spans or [])
+    return _round_hours(max(0, raw - _break_hours(break_time)))
+
+
+def make_job_item(label, due_amount, expected_date, exported_at):
+    return {
+        "id": "job-" + exported_at, "kind": "job", "exported_at": exported_at,
+        "label": label or "Job", "due_amount": int(due_amount or 0),
+        "expected_date": expected_date, "receipts": [], "reason": "", "reason_note": "",
+        "wait_more": True, "status": "open",
+    }
+
+
+def make_ot_item(lines, expected_date, exported_at, label):
+    return {
+        "id": "ot-" + exported_at, "kind": "ot", "exported_at": exported_at,
+        "label": label or "OT", "expected_date": expected_date,
+        "lines": [{
+            "request_date": line.get("request_date") or "",
+            "description": line.get("description") or "",
+            "hours": float(line.get("hours") or 0),
+            "received": False,
+        } for line in lines or []],
+        "receipts": [], "reason": "", "reason_note": "", "wait_more": True, "status": "open",
+    }
+
+
+def job_received(item):
+    return sum(int(receipt.get("amount") or 0) for receipt in item.get("receipts") or [])
+
+
+def job_waiting(item):
+    if not item or item.get("status") != "open":
+        return 0
+    return max(0, int(item.get("due_amount") or 0) - job_received(item))
+
+
+def ot_due_hours(item):
+    return _round_hours(sum(float(line.get("hours") or 0) for line in item.get("lines") or []))
+
+
+def ot_received_hours(item):
+    return _round_hours(sum(float(line.get("hours") or 0) for line in item.get("lines") or [] if line.get("received")))
+
+
+def ot_waiting_hours(item):
+    if not item or item.get("status") != "open":
+        return 0
+    return _round_hours(sum(float(line.get("hours") or 0) for line in item.get("lines") or [] if not line.get("received")))
+
+
+def item_waiting(item):
+    return ot_waiting_hours(item) if item.get("kind") == "ot" else job_waiting(item)
+
+
+def needs_more(item):
+    return bool(item and item.get("status") == "open" and item_waiting(item) > 0)
+
+
+def is_overdue(item, today):
+    if not needs_more(item):
+        return False
+    expected = parse_track_date(item.get("expected_date"))
+    return bool(expected) and today.date() > expected.date()
+
+
+def waiting_totals(items):
+    job = sum(job_waiting(item) for item in items or [] if item.get("kind") != "ot")
+    ot_hours = sum(ot_waiting_hours(item) for item in items or [] if item.get("kind") == "ot")
+    return {"job": job, "ot": _round_hours(ot_hours)}
+
+
+def view_items(items, view, today):
+    items = list(items or [])
+    if view == "overdue":
+        return [item for item in items if is_overdue(item, today)]
+    if view == "received":
+        return [item for item in items
+                if (ot_received_hours(item) if item.get("kind") == "ot" else job_received(item)) > 0]
+    return [item for item in items if needs_more(item)]
+
+
+def track_status_text(item, today):
+    if item.get("status") == "paid":
+        return "Đã nhận đủ"
+    if item.get("status") == "closed":
+        return "Đã đóng"
+    return "Quá hạn" if is_overdue(item, today) else "Chờ nhận"
+
+
+def close_note(item):
+    if item and item.get("status") == "closed":
+        return ""
+    return "Cần chờ thu thêm" if needs_more(item) else "Không cần chờ thu thêm"
+
+
+def _incomplete_issue(reason, expected_date, wait_more):
+    if reason not in TRACK_REASONS:
+        return "Chọn lý do."
+    if wait_more is not True and wait_more is not False:
+        return "Chọn chờ nhận thêm Có hoặc Không."
+    return expected_date_issue(expected_date) if wait_more else ""
+
+
+def _finish_receipt(item, next_item, receipt, done):
+    if done:
+        next_item.update(status="paid", wait_more=False, reason="")
+        return {"ok": True, "item": next_item}
+    issue = _incomplete_issue(receipt.get("reason"), receipt.get("expected_date"), receipt.get("wait_more"))
+    if issue:
+        return {"ok": False, "message": issue, "item": item}
+    next_item["reason"] = receipt["reason"]
+    next_item["reason_note"] = str(receipt.get("reason_note") or "") if receipt["reason"] == "Khác" else ""
+    if receipt["wait_more"]:
+        next_item["expected_date"] = receipt["expected_date"]
+    next_item["wait_more"] = receipt["wait_more"]
+    next_item["status"] = "open" if receipt["wait_more"] else "closed"
+    return {"ok": True, "item": next_item}
+
+
+def apply_job_receipt(item, receipt):
+    """receipt: at, amount, và khi nhận thiếu: reason, reason_note, expected_date, wait_more."""
+    amount = int(receipt.get("amount") or 0)
+    if amount <= 0:
+        return {"ok": False, "message": "Số tiền đợt nhận phải lớn hơn 0.", "item": item}
+    next_item = json.loads(json.dumps(item))
+    next_item["receipts"] = list(next_item.get("receipts") or []) + [{"at": receipt.get("at"), "amount": amount}]
+    return _finish_receipt(item, next_item, receipt, job_received(next_item) >= int(next_item.get("due_amount") or 0))
+
+
+def apply_ot_receipt(item, receipt):
+    next_item = json.loads(json.dumps(item))
+    lines = next_item.get("lines") or []
+    indexes = sorted({index for index in receipt.get("line_indexes") or []
+                      if 0 <= index < len(lines) and not lines[index].get("received")})
+    if not indexes:
+        return {"ok": False, "message": "Chọn ít nhất một dòng chưa nhận.", "item": item}
+    for index in indexes:
+        lines[index]["received"] = True
+    next_item["receipts"] = list(next_item.get("receipts") or []) + [{"at": receipt.get("at"), "line_indexes": indexes}]
+    return _finish_receipt(item, next_item, receipt, all(line.get("received") for line in lines))
+
+
+def load_tracking(path):
+    path = Path(path)
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return []
+    items = data.get("items") if isinstance(data, dict) else None
+    return [item for item in items or [] if isinstance(item, dict) and item.get("id")]
+
+
+def save_tracking(path, items):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"items": list(items)}, ensure_ascii=False, indent=2), encoding="utf-8")
