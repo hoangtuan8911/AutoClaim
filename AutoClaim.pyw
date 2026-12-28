@@ -212,6 +212,12 @@ class AutoClaimApp(tk.Tk):
     def _build(self):
         header = tk.Frame(self, bg=HEADER_BG)
         header.pack(fill="x")
+        self._header = header
+        # Dải "Đang xử lý" giống bản web; hiện khi app đang bận (xem _set_wait_cursor).
+        self._processing_bar = tk.Label(
+            self, text="⏳  Đang xử lý, vui lòng chờ...", bg="#F9E79F", fg=INK,
+            font=("TkDefaultFont", 11, "bold"), anchor="w", padx=16, pady=6,
+        )
         tk.Label(
             header, text="AutoClaim", bg=HEADER_BG, fg="#FFFFFF",
             font=("TkDefaultFont", 18, "bold"),
@@ -1438,6 +1444,7 @@ class AutoClaimApp(tk.Tk):
                     except tk.TclError:
                         pass
                 self._force_system_cursor(True)
+                self._show_processing(True)
             self._wait_depth += 1
             try:
                 self.update_idletasks()
@@ -1457,10 +1464,20 @@ class AutoClaimApp(tk.Tk):
                 pass
         self._saved_cursors = []
         self._force_system_cursor(False)
+        self._show_processing(False)
         try:
             self.update_idletasks()
         except tk.TclError:
             pass
+
+    def _show_processing(self, busy):
+        bar = getattr(self, "_processing_bar", None)
+        if bar is None:
+            return
+        if busy:
+            bar.pack(fill="x", after=self._header)
+        else:
+            bar.pack_forget()
 
     def _mark_ot_writing(self, busy):
         self._set_wait_cursor(busy)
@@ -1761,6 +1778,11 @@ class AutoClaimApp(tk.Tk):
         ).pack(anchor="w", padx=10, pady=(8, 4))
         self.manual_grid = tk.Frame(popup, bg="#A8B8D0", bd=1, relief="solid")
         self.manual_grid.pack(anchor="w", padx=10, pady=4)
+        self._manual_error_var = tk.StringVar(value="")
+        tk.Label(
+            popup, textvariable=self._manual_error_var, bg=CARD, fg=SKIP_REASON_FG,
+            font=("TkDefaultFont", 9, "bold"), justify="left", anchor="w", wraplength=760,
+        ).pack(anchor="w", padx=10)
         self._build_manual_header()
         self.add_manual_row()
         buttons = tk.Frame(popup, bg=CARD)
@@ -2101,6 +2123,7 @@ class AutoClaimApp(tk.Tk):
         for child in self.manual_grid.winfo_children():
             child.destroy()
         self._manual_widgets = []
+        self._manual_money_errors = {}
         specs = self._manual_column_specs()
         for index, spec in enumerate(specs):
             cell = self._manual_cell(0, index, spec["px"], height=46, bg="#C5D4F0")
@@ -2556,7 +2579,7 @@ class AutoClaimApp(tk.Tk):
             cell = self._manual_cell(grid_row, col_index, specs[col_index]["px"])
             entry = tk.Entry(cell, bg=ENTRY_BG, relief="flat", justify="right")
             entry.pack(fill="both", expand=True, padx=1, pady=1)
-            self._bind_money(entry)
+            self._bind_manual_money(entry, amount["label"])
             amounts[amount["column"]] = entry
             amount_cells.append(cell)
             col_index += 1
@@ -2583,6 +2606,64 @@ class AutoClaimApp(tk.Tk):
         self._refresh_manual_button()
         self._fit_manual_popup()
 
+    def _bind_manual_money(self, entry, label):
+        """Ô tiền Chi phí khác. Gõ số: tự chèn dấu nghìn. Dán hoặc rời ô: kiểm tra ngay.
+
+        Tiền dán từ hóa đơn (1,234,567 đ / 1.234.567,00) được đổi về số; sai thì tô đỏ
+        và báo ngay trong popup, không đợi tới lúc Xác nhận.
+        """
+        entry._money_label = label
+
+        def on_type(event):
+            key = event.keysym
+            if not (key.isdigit() or key.startswith("KP_") or key in ("BackSpace", "Delete")):
+                return
+            raw = entry.get()
+            if not re.fullmatch(r"[\d.]*", raw):
+                return
+            formatted, cursor = core.format_money_edit(raw, entry.index("insert"))
+            if formatted != raw:
+                entry.delete(0, "end")
+                entry.insert(0, formatted)
+                entry.icursor(cursor)
+            if entry in self._manual_money_errors:
+                self._check_manual_money(entry)
+
+        entry.bind("<KeyRelease>", on_type)
+        entry.bind("<FocusOut>", lambda _e: self._check_manual_money(entry))
+        entry.bind("<<Paste>>", lambda _e: entry.after_idle(lambda: self._check_manual_money(entry)))
+        return entry
+
+    def _check_manual_money(self, entry):
+        try:
+            raw = entry.get()
+        except tk.TclError:
+            return
+        number, problem = core.parse_pasted_money(raw)
+        if number is not None:
+            formatted = core.format_money(number)
+            if formatted != raw:
+                entry.delete(0, "end")
+                entry.insert(0, formatted)
+        if problem:
+            entry.configure(bg=BAD_BG)
+            self._manual_money_errors[entry] = problem
+        else:
+            entry.configure(bg=ENTRY_BG)
+            self._manual_money_errors.pop(entry, None)
+        self._manual_error_var.set("\n".join(self._manual_money_lines()))
+
+    def _manual_money_lines(self):
+        lines = []
+        for index, widgets in enumerate(self._manual_widgets, start=1):
+            for entry in widgets["amounts"].values():
+                problem = self._manual_money_errors.get(entry)
+                if problem:
+                    lines.append("Dòng %s – %s: \"%s\" %s." % (
+                        index, entry._money_label, entry.get().strip(), problem,
+                    ))
+        return lines
+
     def _relayout_manual_rows(self):
         for index, widgets in enumerate(self._manual_widgets):
             grid_row = index + 1
@@ -2593,6 +2674,9 @@ class AutoClaimApp(tk.Tk):
     def remove_manual_row(self, widgets):
         if widgets in self._manual_widgets:
             self._manual_widgets.remove(widgets)
+        for entry in widgets.get("amounts", {}).values():
+            self._manual_money_errors.pop(entry, None)
+        self._manual_error_var.set("\n".join(self._manual_money_lines()))
         for shell in widgets.get("shells", []):
             shell.destroy()
         if not self._manual_widgets:
@@ -2604,6 +2688,7 @@ class AutoClaimApp(tk.Tk):
 
     def confirm_manual(self):
         rows, errors = self._manual_rows_for_export()
+        self._manual_error_var.set("\n".join(errors))
         if errors:
             for line in errors:
                 self.log(line)
@@ -2639,13 +2724,16 @@ class AutoClaimApp(tk.Tk):
                 text = entry.get().strip()
                 if not text:
                     entry.configure(bg=ENTRY_BG)
+                    self._manual_money_errors.pop(entry, None)
                     continue
                 filled = True
-                number = core.parse_allowance(text)
+                number, problem = core.parse_pasted_money(text)
                 if number is None:
                     entry.configure(bg=BAD_BG)
+                    self._manual_money_errors[entry] = problem
                     bad = True
                 else:
+                    self._manual_money_errors.pop(entry, None)
                     entry.configure(bg=ENTRY_BG)
                     amounts[column] = number
             if not date_text and not description and not filled and not invoice and not no_invoice:
@@ -2662,6 +2750,10 @@ class AutoClaimApp(tk.Tk):
             widgets["invoice"].configure(bg=BAD_BG if invoice_missing else ENTRY_BG)
             if bad:
                 errors.append("Dòng tay %s: ngày hoặc số tiền không hợp lệ." % index)
+                errors.extend(
+                    line for line in self._manual_money_lines()
+                    if line.startswith("Dòng %s –" % index)
+                )
             if invoice_missing:
                 errors.append("Dòng tay %s: nhập số hóa đơn hoặc tích Không HĐ." % index)
             if bad or invoice_missing:
@@ -3563,6 +3655,8 @@ class AutoClaimApp(tk.Tk):
             "   (không xuất). Mỗi lần Chạy sẽ reset tiền về mặc định và hiện lại dòng PDF đã xóa.\n"
             "6. Bấm Chi phí khác để nhập khách sạn / chi phí (popup, mặc định nhóm TINH).\n"
             "   Thêm dòng = thêm hàng. Mỗi dòng nhập Số hóa đơn hoặc tích Không HĐ.\n"
+            "   Dán tiền từ hóa đơn được (1,234,567 đ / 1.234.567,00). Số có phần lẻ khác 0\n"
+            "   hoặc sai định dạng: ô tô đỏ và báo ngay trong popup.\n"
             "   Xác nhận = đóng và đưa dòng xuống cuối xem trước\n"
             "   (tỉnh bên tỉnh, nội thành bên nội thành; số tiền cùng cột công tác phí).\n"
             "   Dòng đã tích Qua đêm hoặc đã sửa tiền được giữ nguyên.\n"

@@ -294,6 +294,34 @@ def parse_allowance(text):
     return None
 
 
+_CURRENCY_RE = re.compile(r"(vnđ|vnd|đồng|đ|₫)", re.IGNORECASE)
+
+
+def parse_pasted_money(text):
+    """Money typed or pasted from an invoice. Returns (number, problem).
+
+    Spaces and VND / đ / ₫ are ignored. 1-2 digits after the last dot or
+    comma are decimals: all zeros are dropped (1.234.567,00), anything else
+    is a problem. Groups of 3 digits are thousands. Empty gives (None, "").
+    """
+    raw = "" if text is None else str(text)
+    raw = _CURRENCY_RE.sub("", raw)
+    raw = re.sub(r"\s", "", raw)
+    if not raw:
+        return None, ""
+    decimal = re.fullmatch(r"(.+)[.,](\d{1,2})", raw)
+    if decimal:
+        if decimal.group(2).strip("0"):
+            return None, "có phần lẻ, sửa tay cho đúng số tiền"
+        raw = decimal.group(1)
+    if not re.fullmatch(r"\d+|\d{1,3}([.,]\d{3})+", raw):
+        return None, "không phải số tiền"
+    number = int(re.sub(r"[.,]", "", raw))
+    if number <= 0:
+        return None, "số tiền phải lớn hơn 0"
+    return number, ""
+
+
 def format_money(value):
     """Whole number as Vietnamese thousands: 1200000 -> 1.200.000."""
     if isinstance(value, int):
