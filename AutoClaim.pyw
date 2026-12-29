@@ -3,7 +3,6 @@
 import calendar
 import ctypes
 import re
-import shutil
 import sys
 import threading
 import traceback
@@ -44,8 +43,8 @@ SKIP_REASON_FG = "#C0392B"
 LOG_BG = "#34495E"
 LOG_FG = "#ECF0F1"
 SELECT = "#FFFFFF"
-APP_TITLE = "AutoClaim - Produced by Nick Lai - Version 2.1"
-APP_VERSION = "2.1"
+APP_TITLE = "AutoClaim - Produced by Nick Lai - Version 2.2"
+APP_VERSION = "2.2"
 PREVIEW_VISIBLE_ROWS = 15
 PREVIEW_ROW_PX = 26
 PREVIEW_CAPTION = " Xem trước (tích Qua đêm / sửa tiền trên từng dòng) "
@@ -149,8 +148,8 @@ class AutoClaimApp(tk.Tk):
         self.bank_var = tk.StringVar(value=self.settings.get("BANK", ""))
         self.branch_var = tk.StringVar(value=self.settings.get("BRANCH", ""))
         self.template_status_var = tk.StringVar()
-        self._picked_template = ""
         self._setup_close_btn = None
+        self._settings_snapshot = None
         self.scope_var = tk.StringVar(value="3")
         self.city_date_var = tk.StringVar()
         self.province_date_var = tk.StringVar()
@@ -166,7 +165,6 @@ class AutoClaimApp(tk.Tk):
         self.ot_output_var = tk.StringVar(value=self.settings.get("OT_OUTPUT_DIR", ot.DEFAULT_OUTPUT_DIR))
         self.ot_template_var = tk.StringVar(value=str(self.paths["ot_template"]))
         self.ot_template_status_var = tk.StringVar()
-        self._picked_ot_template = ""
         self.ot_window_start_var = tk.StringVar(value=self.settings.get("OT_WINDOW_START", ot.DEFAULT_WINDOW_START))
         self.ot_window_end_var = tk.StringVar(value=self.settings.get("OT_WINDOW_END", ot.DEFAULT_WINDOW_END))
         self.ot_holidays_var = tk.StringVar(value=self.settings.get("OT_HOLIDAYS", ot.SETTING_DEFAULTS["OT_HOLIDAYS"]))
@@ -1505,18 +1503,15 @@ class AutoClaimApp(tk.Tk):
 
     def _refresh_ot_template_status(self):
         path = self.paths["ot_template"]
-        if self._picked_ot_template:
-            self.ot_template_status_var.set("Sẽ ghi đè bằng: %s" % self._picked_ot_template)
-            return
         if path.is_file():
-            self.ot_template_status_var.set("Đang dùng: %s" % path)
+            self.ot_template_status_var.set("Form chuẩn cạnh app. Bấm Lưu để ghi thông tin người và người duyệt vào form.")
         else:
             self.ot_template_status_var.set("Chưa có OT Form.docx trong thư mục app.")
 
     def browse_ot_template(self):
         chosen = filedialog.askopenfilename(
             parent=self,
-            title="Chọn OT Form.docx",
+            title="Chọn OT Form cũ để lấy thông tin",
             filetypes=(("Word", "*.docx"), ("Tất cả", "*.*")),
         )
         if not chosen:
@@ -1525,8 +1520,7 @@ class AutoClaimApp(tk.Tk):
         if issue:
             self.popup("Mẫu OT", issue, confirm=False)
             return
-        self._picked_ot_template = chosen
-        self._refresh_ot_template_status()
+        # File cũ chỉ để lấy thông tin, app vẫn dùng form chuẩn cạnh app.
         try:
             fields = ot.template_fields(chosen)
         except Exception:
@@ -1896,13 +1890,10 @@ class AutoClaimApp(tk.Tk):
         self.open_settings()
 
     def _refresh_template_status(self):
-        if self._picked_template:
-            self.template_status_var.set("Đã chọn: %s" % self._picked_template)
+        if self.paths["template"].is_file():
+            self.template_status_var.set("Form chuẩn cạnh app: %s" % self.paths["template"].name)
             return
-        if self._setup_is_done():
-            self.template_status_var.set("Đang dùng: %s" % self.paths["template"])
-            return
-        self.template_status_var.set("Chưa có. Chọn file của bạn, hoặc điền 5 ô bên dưới.")
+        self.template_status_var.set("Chưa có Template_Claim.xlsx trong thư mục app.")
 
     def _preview_canvas_at_pointer(self):
         try:
@@ -1973,11 +1964,51 @@ class AutoClaimApp(tk.Tk):
         if first:
             popup.protocol("WM_DELETE_WINDOW", lambda p=popup: self._keep_first_setup(p))
         else:
-            popup.protocol("WM_DELETE_WINDOW", lambda: self._hide_popup(popup))
+            popup.protocol("WM_DELETE_WINDOW", lambda: self._close_settings(popup))
             try:
                 popup.grab_release()
             except tk.TclError:
                 pass
+
+    def _settings_vars(self):
+        return (
+            self.location_var, self.source_var, self.output_var, self.allowance_var, self.overnight_var,
+            self.staff_vi_var, self.staff_en_var, self.emp_code_var, self.account_var, self.bank_var,
+            self.branch_var, self.pdf_date_format_var, self.ot_by_var, self.ot_position_var,
+            self.ot_department_var, self.ot_manager_var, self.ot_output_var, self.ot_window_start_var,
+            self.ot_window_end_var, self.ot_makeup_var,
+        )
+
+    def _take_settings_snapshot(self):
+        """Ghi nhớ các ô Cấu hình lúc mở / vừa lưu, để biết người dùng đã sửa mà chưa lưu."""
+        self._settings_snapshot = ([var.get() for var in self._settings_vars()], self._holiday_raw().strip())
+
+    def _settings_dirty(self):
+        if self._settings_snapshot is None:
+            return False
+        values, holidays = self._settings_snapshot
+        return [var.get() for var in self._settings_vars()] != values or self._holiday_raw().strip() != holidays
+
+    def _close_settings(self, popup):
+        if self._settings_dirty():
+            if not self.ask_yes_no(
+                "Chưa lưu", "Bạn chưa lưu thay đổi. Thoát không lưu?",
+                yes="Thoát không lưu", no="Quay lại",
+            ):
+                return
+            values, holidays = self._settings_snapshot
+            for var, value in zip(self._settings_vars(), values):
+                var.set(value)
+            box = getattr(self, "_ot_holiday_box", None)
+            if box is not None:
+                try:
+                    box.delete("1.0", "end")
+                    box.insert("1.0", holidays)
+                except tk.TclError:
+                    pass
+            self.refresh_highlights()
+            self.log("Đã thoát Cấu hình, không lưu thay đổi.")
+        self._hide_popup(popup)
 
     def _keep_first_setup(self, popup):
         if self.ask_yes_no(
@@ -2007,6 +2038,7 @@ class AutoClaimApp(tk.Tk):
                     self._arm_settings_modal(popup)
                     place_popup(popup, self)
                     self.refresh_highlights()
+                    self._take_settings_snapshot()
                     return
             except tk.TclError:
                 pass
@@ -2053,13 +2085,13 @@ class AutoClaimApp(tk.Tk):
             wraplength=520, justify="left",
         ).grid(row=1, column=1, sticky="w", pady=2)
         tk.Button(
-            body, text="Chọn file...", command=self.browse_template,
+            body, text="Lấy thông tin từ file cũ...", command=self.browse_template,
             bg=ACCENT_BTN, fg="#FFFFFF", relief="flat", padx=8,
         ).grid(row=1, column=2, padx=8)
         self.ot_template_entry = self._row_entry(body, 2, "Mẫu OT Form", self.ot_template_var)
         self.ot_template_entry.configure(width=62, state="readonly")
         tk.Button(
-            body, text="Chọn file...", command=self.browse_ot_template,
+            body, text="Lấy thông tin từ file cũ...", command=self.browse_ot_template,
             bg=ACCENT_BTN, fg="#FFFFFF", relief="flat", padx=8,
         ).grid(row=2, column=2, padx=8)
         tk.Label(
@@ -2094,7 +2126,7 @@ class AutoClaimApp(tk.Tk):
         self.branch_entry = self._row_entry(body, 17, "Chi nhánh", self.branch_var)
         tk.Label(
             body,
-            text="Template ghi: Tên Việt (Tên Anh). Chọn file template ở trên thì các ô này tự điền.",
+            text="Template ghi: Tên Việt (Tên Anh). Bấm Lấy thông tin từ file cũ ở trên để điền nhanh.",
             bg=CARD, fg=MUTED,
         ).grid(row=18, column=0, columnspan=3, sticky="w", pady=(2, 4))
         tk.Label(
@@ -2135,7 +2167,7 @@ class AutoClaimApp(tk.Tk):
                 bg=DANGER_BTN, fg="#FFFFFF", relief="flat", padx=12, pady=4,
             ).pack(side="left", padx=8)
         self._setup_close_btn = tk.Button(
-            buttons, text="Đóng", command=lambda: self._hide_popup(popup),
+            buttons, text="Đóng", command=lambda: self._close_settings(popup),
             bg=ACCENT_BTN, fg="#FFFFFF", relief="flat", padx=12, pady=4,
         )
         self._settings_popup = popup
@@ -2144,6 +2176,7 @@ class AutoClaimApp(tk.Tk):
         self._arm_settings_modal(popup)
         self.refresh_highlights()
         place_popup(popup, self)
+        self._take_settings_snapshot()
 
     def open_manual(self):
         if not self._setup_is_done():
@@ -2560,7 +2593,7 @@ class AutoClaimApp(tk.Tk):
     def browse_template(self):
         chosen = filedialog.askopenfilename(
             parent=self,
-            title="Chọn file template claim",
+            title="Chọn file claim cũ để lấy thông tin",
             initialdir=str(APP_DIR),
             filetypes=(("Excel", "*.xlsx *.xlsm"), ("Tất cả", "*.*")),
         )
@@ -2569,8 +2602,7 @@ class AutoClaimApp(tk.Tk):
         if not core.template_has_claim_sheet(chosen):
             self.popup("Template không hợp lệ", "File không có sheet MTVN-Period expenses.", confirm=False)
             return
-        self._picked_template = chosen
-        self._refresh_template_status()
+        # File cũ chỉ để lấy thông tin cá nhân, app vẫn dùng form chuẩn cạnh app.
         try:
             fields = core.template_personal_fields(chosen)
         except Exception:
@@ -2690,21 +2722,11 @@ class AutoClaimApp(tk.Tk):
             bad.add("allowance")
         if core.parse_allowance(self.overnight_var.get()) is None:
             bad.add("overnight")
-        picked = self._picked_template
         personal_ok = core.personal_fields_complete(
             self.staff_vi_var.get(), self.staff_en_var.get(), self.emp_code_var.get(),
             self.account_var.get(), self.bank_var.get(), self.branch_var.get(),
         )
-        if picked:
-            if not core.template_has_claim_sheet(picked):
-                bad.add("template")
-        elif personal_ok:
-            if not self.paths["template"].is_file():
-                bad.add("template")
-        elif self._setup_is_done():
-            if not self.paths["template"].is_file():
-                bad.add("template")
-        else:
+        if not personal_ok or not self.paths["template"].is_file():
             bad.add("template")
         return bad
 
@@ -2776,82 +2798,45 @@ class AutoClaimApp(tk.Tk):
                 getattr(self, "bank_entry", None), getattr(self, "branch_entry", None),
             ):
                 if entry is not None:
-                    entry.configure(bg=BAD_BG if template_bad and not self._picked_template else ENTRY_BG)
+                    entry.configure(bg=BAD_BG if template_bad else ENTRY_BG)
         ot_bad = self._ot_settings_problems()
         self._paint_ot_settings(ot_bad)
         if bad:
             if "template" in bad:
-                self.log("Chưa lưu. Chọn file template, hoặc điền đủ tên Việt + tên Anh / mã NV / STK / ngân hàng / chi nhánh.")
+                self.log("Chưa lưu. Điền đủ tên Việt + tên Anh / mã NV / STK / ngân hàng / chi nhánh, hoặc lấy thông tin từ file cũ.")
             else:
                 self.log("Chưa lưu. Ô tô đỏ cần sửa (khu vực, thư mục PDF, thư mục kết quả, hoặc tiền).")
             return
         if ot_bad:
             self.log("Chưa lưu. Phần OT Claim có ô tô đỏ (khung giờ HH:MM hoặc ngày lễ/làm bù).")
             return
-        copy_ot = bool(self._picked_ot_template)
-        if copy_ot:
-            issue = ot.template_issue(self._picked_ot_template)
-            if issue:
-                self.popup("Mẫu OT", issue, confirm=False)
-                self.log(issue)
-                return
-            if self.paths["ot_template"].is_file() and not self.ask_yes_no(
-                "Ghi đè mẫu OT",
-                "Ghi đè file OT Form.docx đang dùng. Tiếp tục?",
-            ):
-                self.log("Đã hủy. Không đổi mẫu OT.")
-                return
-        personal_ok = core.personal_fields_complete(
-            self.staff_vi_var.get(), self.staff_en_var.get(), self.emp_code_var.get(),
-            self.account_var.get(), self.bank_var.get(), self.branch_var.get(),
-        )
-        personal_changed = personal_ok and (
-            self.staff_vi_var.get().strip() != self.settings.get("STAFF_NAME_VI", "")
-            or self.staff_en_var.get().strip() != self.settings.get("STAFF_NAME_EN", "")
-            or self.emp_code_var.get().strip() != self.settings.get("EMP_CODE", "")
-            or self.account_var.get().strip() != self.settings.get("ACCOUNT", "")
-            or self.bank_var.get().strip() != self.settings.get("BANK", "")
-            or self.branch_var.get().strip() != self.settings.get("BRANCH", "")
-        )
-        write_mode = ""
-        if self._picked_template:
-            write_mode = "copy"
-        elif personal_ok and (not self._setup_is_done() or personal_changed):
-            write_mode = "fill"
-        if write_mode and self._setup_is_done():
-            if not self.ask_yes_no(
-                "Ghi đè template",
-                "Ghi đè file Template_Claim.xlsx đang dùng. Tiếp tục?",
-            ):
-                self.log("Đã hủy. Không đổi template.")
-                return
+        issue = ot.template_issue(self.paths["ot_template"])
+        if issue:
+            self.popup("Mẫu OT", issue, confirm=False)
+            self.log(issue)
+            return
+        # Ghi thông tin vào 2 form chuẩn cạnh app; hiện khung Processing trong lúc ghi.
+        self._set_wait_cursor(True)
         try:
-            if write_mode == "copy":
-                core.copy_user_template(self._picked_template, self.paths["template"])
-            elif write_mode == "fill":
-                core.apply_personal_fields(
-                    self.paths["template"],
-                    core.format_staff_name(self.staff_vi_var.get(), self.staff_en_var.get()),
-                    self.emp_code_var.get(),
-                    self.account_var.get(), self.bank_var.get(), self.branch_var.get(),
-                )
+            core.apply_personal_fields(
+                self.paths["template"],
+                core.format_staff_name(self.staff_vi_var.get(), self.staff_en_var.get()),
+                self.emp_code_var.get(),
+                self.account_var.get(), self.bank_var.get(), self.branch_var.get(),
+            )
+            ot.apply_template_fields(self.paths["ot_template"], {
+                "OT_REQUEST_BY": self.ot_by_var.get(), "OT_POSITION": self.ot_position_var.get(),
+                "OT_DEPARTMENT": self.ot_department_var.get(), "OT_MANAGER": self.ot_manager_var.get(),
+            })
         except Exception as exc:
             self.log("Không cập nhật được template: %s" % exc)
-            self.popup("Lỗi template", str(exc), confirm=False)
+            self.popup("Lỗi template", "Không ghi được vào file template (file đang mở?).\n%s" % exc, confirm=False)
             return
-        if copy_ot:
-            try:
-                shutil.copyfile(self._picked_ot_template, self.paths["ot_template"])
-            except OSError as exc:
-                self.popup("Mẫu OT", "Không ghi được OT Form.docx (%s)." % exc, confirm=False)
-                return
-            self._picked_ot_template = ""
-            self.ot_template_var.set(str(self.paths["ot_template"]))
-            self._refresh_ot_template_status()
+        finally:
+            self._set_wait_cursor(False)
         payload = self.current_settings()
         payload["SETUP_DONE"] = "1"
         self.settings = core.save_settings(self.paths["settings"], payload)
-        self._picked_template = ""
         self._refresh_template_status()
         self._apply_action_lock()
         self._refresh_ot_identity()
@@ -2863,13 +2848,21 @@ class AutoClaimApp(tk.Tk):
                     box.insert("1.0", self.ot_holidays_var.get().replace(";", "\n"))
             except tk.TclError:
                 pass
-        self.log("Đã lưu cấu hình. Có thể dùng app.")
+        self.log("Đã lưu cấu hình và cập nhật thông tin vào Template_Claim.xlsx, OT Form.docx.")
         self.refresh_highlights()
+        self._take_settings_snapshot()
         popup = self._settings_popup
         if popup is not None:
             self._arm_settings_modal(popup)
             if self._setup_is_done():
                 self._hide_popup(popup)
+        self.popup(
+            "Đã lưu",
+            "Đã lưu cấu hình và cập nhật thông tin vào file template:\n"
+            "• Template_Claim.xlsx: tên, mã NV, STK, ngân hàng, chi nhánh\n"
+            "• OT Form.docx: người làm, chức danh, phòng, người duyệt",
+            confirm=False,
+        )
 
     def log(self, message):
         self.log_box.configure(state="normal")
@@ -4082,10 +4075,12 @@ class AutoClaimApp(tk.Tk):
             "AutoClaim dùng để gom báo cáo dịch vụ Mettler Toledo thành phiếu chi phí.\n"
             "Produced by Nick Lai - Version %s\n\n"
             "1. Lần đầu: bắt buộc Cấu hình — khu vực, thư mục PDF, thư mục kết quả,\n"
-            "   định dạng ngày trên PDF (Service Date), và template\n"
-            "   (chọn file Excel, hoặc điền tên Việt + tên Anh / mã NV / STK / ngân hàng / chi nhánh).\n"
+            "   định dạng ngày trên PDF (Service Date), và thông tin cá nhân\n"
+            "   (điền tên Việt + tên Anh / mã NV / STK / ngân hàng / chi nhánh và phần OT,\n"
+            "   hoặc bấm Lấy thông tin từ file cũ: chỉ đọc thông tin, không chép file cũ vào app).\n"
+            "   Bấm Lưu: app ghi thông tin vào 2 form chuẩn cạnh app (Template_Claim.xlsx, OT Form.docx).\n"
             "   Chưa lưu thì chưa được Chạy. Excel / xem trước luôn ghi dd/mm/yyyy.\n"
-            "2. Bấm Cấu hình nếu cần đổi sau này. Đổi template sẽ hỏi trước khi ghi đè.\n"
+            "2. Bấm Cấu hình nếu cần đổi sau này. Sửa mà thoát chưa lưu, app hỏi lại trước khi bỏ thay đổi.\n"
             "   Gỡ cài đặt: Cấu hình > Gỡ cài đặt, hoặc Start > TaKebong > Gỡ cài đặt AutoClaim.\n"
             "3. Chọn phạm vi và ngày claim cuối (cùng một hàng). Bấm Lấy ngày nếu muốn điền từ lịch sử.\n"
             "4. Bấm Chạy để quét PDF. Kết quả xem trước chia 2 cột: nội thành | TINH.\n"
@@ -4126,7 +4121,7 @@ class AutoClaimApp(tk.Tk):
             "Mỗi lần xuất PDF được ghi vào lịch sử, giữ 10 lần gần nhất. Bấm Lịch sử để mở lại và sửa.\n"
             "Ca sang ngày hôm sau sẽ hỏi tách 2 file hay giữ 1 file. Mỗi ngày một PDF.\n"
             "Xuất PDF chỉ lưu file. Xuất và in hỏi một lần rồi in các file vừa lưu.\n"
-            "Template nằm cạnh app. Lần đầu chọn file của bạn hoặc điền thông tin cá nhân."
+            "Form chuẩn nằm cạnh app. Lần đầu điền thông tin cá nhân hoặc lấy từ file cũ, rồi bấm Lưu."
         ) % APP_VERSION
         self._text_popup("Hướng dẫn", text, extras=(("Mở file PDF", self.open_guide_pdf),))
 

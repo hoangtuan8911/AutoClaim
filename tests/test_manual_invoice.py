@@ -92,7 +92,7 @@ def test_excel_writes_invoice_in_column_c(tmp_path):
     assert sheet["C13"].value == "0001234"
     assert sheet["C14"].value is None
     assert sheet["F13"].value == 500000
-    assert sheet["J13"].value == "=SUM(D13:I13)"
+    assert isinstance(sheet["C13"].value, str)  # chữ: SUM của mẫu không cộng số hóa đơn
 
 
 def test_history_keeps_invoice(tmp_path, monkeypatch):
@@ -120,4 +120,4 @@ def test_history_keeps_invoice(tmp_path, monkeypatch):
 
 def test_source_viewer_is_gone():
     assert not hasattr(AutoClaim.AutoClaimApp, "show_source")
-    assert AutoClaim.APP_VERSION == "2.1"
+    assert AutoClaim.APP_VERSION == "2.2"

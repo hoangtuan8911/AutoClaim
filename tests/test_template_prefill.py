@@ -20,25 +20,10 @@ OT_VALUES = {
 
 def _filled_ot_form(dest):
     """Bản sao OT Form.docx có điền 4 ô thông tin người, để thử tự điền."""
-    def text(xml):
-        return " ".join("".join(re.findall(r"<w:t(?:\s[^>]*)?>([^<]*)</w:t>", xml)).split()).lower()
-
-    def fill(match):
-        row = match.group(0)
-        cells = list(re.finditer(r"<w:tc[ >].*?</w:tc>", row, flags=re.S))
-        if len(cells) < 2 or text(cells[0].group(0)) not in OT_VALUES:
-            return row
-        last = cells[-1]
-        value = OT_VALUES[text(cells[0].group(0))]
-        filled = re.sub(r"(<w:t(?:\s[^>]*)?>)(</w:t>)", lambda m: m.group(1) + value + m.group(2), last.group(0), count=1)
-        return row[:last.start()] + filled + row[last.end():]
-
-    with zipfile.ZipFile(ROOT / "OT Form.docx") as zin, zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zout:
-        for info in zin.infolist():
-            data = zin.read(info.filename)
-            if info.filename == "word/document.xml":
-                data = re.sub(r"<w:tr[ >].*?</w:tr>", fill, data.decode("utf-8"), flags=re.S).encode("utf-8")
-            zout.writestr(info, data)
+    shutil.copy(ROOT / "OT Form.docx", dest)
+    keys = {"request by": "OT_REQUEST_BY", "position": "OT_POSITION",
+            "department": "OT_DEPARTMENT", "request to (line manager)": "OT_MANAGER"}
+    ot.apply_template_fields(dest, {keys[label]: value for label, value in OT_VALUES.items()})
     return dest
 
 

@@ -559,6 +559,47 @@ def template_fields(path):
     return {key: found.get(key, "") for key in _TEMPLATE_LABELS.values()}
 
 
+def apply_template_fields(path, fields):
+    """Ghi Request by / Position / Department / Line manager vào mẫu OT Form (các mục OT khác giữ nguyên).
+
+    Sửa thẳng word/document.xml: xóa chữ cũ trong ô giá trị, thêm 1 đoạn chữ cùng kiểu chữ của ô.
+    """
+    path = Path(path)
+    label_of = {label: key for label, key in _TEMPLATE_LABELS.items()}
+
+    def plain(xml):
+        return " ".join("".join(re.findall(r"<w:t(?:\s[^>]*)?>([^<]*)</w:t>", xml)).split()).lower()
+
+    def escape(text):
+        return str(text or "").strip().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    def fill_row(match):
+        row = match.group(0)
+        cells = list(re.finditer(r"<w:tc[ >].*?</w:tc>", row, flags=re.S))
+        if len(cells) < 2:
+            return row
+        key = label_of.get(plain(cells[0].group(0)))
+        if key is None:
+            return row
+        cell = cells[-1].group(0)
+        cell = re.sub(r"<w:r[ >].*?</w:r>|<w:r/>|<w:proofErr[^>]*/>", "", cell, flags=re.S)
+        mark = re.search(r"<w:pPr>.*?(<w:rPr>.*?</w:rPr>).*?</w:pPr>", cell, flags=re.S)
+        run = "<w:r>%s<w:t xml:space=\"preserve\">%s</w:t></w:r>" % (mark.group(1) if mark else "", escape(fields.get(key)))
+        cell = cell.replace("</w:p>", run + "</w:p>", 1)
+        return row[:cells[-1].start()] + cell + row[cells[-1].end():]
+
+    temporary = path.with_name(path.name + ".tmp")
+    with zipfile.ZipFile(path) as zin, zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info in zin.infolist():
+            data = zin.read(info.filename)
+            if info.filename == "word/document.xml":
+                xml = re.sub(r"<w:tr[ >].*?</w:tr>", fill_row, data.decode("utf-8"), flags=re.S)
+                data = xml.encode("utf-8")
+            zout.writestr(info, data)
+    os.replace(temporary, path)
+    return path
+
+
 def _document_text(path):
     with zipfile.ZipFile(path) as archive:
         root = _load_xml(archive.read("word/document.xml"))

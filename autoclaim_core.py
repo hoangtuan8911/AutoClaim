@@ -242,17 +242,6 @@ def template_has_claim_sheet(path):
         return False
 
 
-def copy_user_template(src, dest):
-    src = Path(src)
-    dest = Path(dest)
-    if not template_has_claim_sheet(src):
-        raise ValueError("File template không có sheet %s." % CLAIM_SHEET)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if src.resolve() != dest.resolve():
-        shutil.copy2(src, dest)
-    return dest
-
-
 def apply_personal_fields(template_path, staff_name, emp_code, account, bank, branch):
     """Write personal header onto the claim sheet. Keeps the WMF logo."""
     path = Path(template_path)
