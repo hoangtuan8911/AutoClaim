@@ -43,8 +43,8 @@ SKIP_REASON_FG = "#C0392B"
 LOG_BG = "#34495E"
 LOG_FG = "#ECF0F1"
 SELECT = "#FFFFFF"
-APP_TITLE = "AutoClaim - Produced by Nick Lai - Version 2.2"
-APP_VERSION = "2.2"
+APP_TITLE = "AutoClaim - Produced by Nick Lai - Version 2.2.1"
+APP_VERSION = "2.2.1"
 PREVIEW_VISIBLE_ROWS = 15
 PREVIEW_ROW_PX = 26
 PREVIEW_CAPTION = " Xem trước (tích Qua đêm / sửa tiền trên từng dòng) "
@@ -1663,6 +1663,9 @@ class AutoClaimApp(tk.Tk):
             current = datetime.now()
         state = {"year": current.year, "month": current.month, "selected": current.date()}
 
+        # Lịch mở từ một popup đang giữ chuột (grab, vd hỏi Ngày dự kiến nhận) thì lịch phải nhận
+        # grab, nếu không sẽ không bấm được và không đóng được. Đóng lịch thì trả grab lại.
+        owner_grab = self.grab_current()
         popup = tk.Toplevel(self)
         popup.title("Chọn ngày")
         popup.configure(bg=CARD)
@@ -1670,6 +1673,19 @@ class AutoClaimApp(tk.Tk):
         popup.bind("<Escape>", lambda _e: popup.destroy())
         self._date_popup = popup
         popup.protocol("WM_DELETE_WINDOW", popup.destroy)
+        if owner_grab is not None:
+            popup.transient(owner_grab.winfo_toplevel())
+
+            def give_back(event):
+                if event.widget is not popup:
+                    return
+                try:
+                    if owner_grab.winfo_exists():
+                        owner_grab.grab_set()
+                except tk.TclError:
+                    pass
+
+            popup.bind("<Destroy>", give_back)
 
         header = tk.Frame(popup, bg=CARD)
         header.pack(fill="x", padx=8, pady=(8, 4))
@@ -1737,6 +1753,13 @@ class AutoClaimApp(tk.Tk):
         ).pack(side="right")
         redraw()
         self._place_near(popup, anchor if anchor is not None else self)
+        if owner_grab is not None:
+            popup.lift()
+            try:
+                popup.wait_visibility()
+                popup.grab_set()
+            except tk.TclError:
+                pass
 
     def _fit_to_work_area(self):
         """Place the window fully inside the screen area above the taskbar."""

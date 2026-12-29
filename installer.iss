@@ -1,5 +1,5 @@
 #define MyAppName "AutoClaim"
-#define MyAppVersion "2.2"
+#define MyAppVersion "2.2.1"
 #define MyAppPublisher "Nick Lai"
 #define MyAppExeName "AutoClaim.exe"
 

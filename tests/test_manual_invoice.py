@@ -120,4 +120,4 @@ def test_history_keeps_invoice(tmp_path, monkeypatch):
 
 def test_source_viewer_is_gone():
     assert not hasattr(AutoClaim.AutoClaimApp, "show_source")
-    assert AutoClaim.APP_VERSION == "2.2"
+    assert AutoClaim.APP_VERSION == "2.2.1"
